@@ -470,6 +470,8 @@ dialog.modal[open]{display:flex;flex-direction:column}
   .btn-emoji{font-size:15px}
   .cards.three{grid-template-columns:1fr}
   .cards.one{grid-template-columns:1fr}
+  .result-head{flex-direction:column;gap:1px}
+  .result-note{font-size:12px}
   .menu-card{padding:15px}
   .menu-name{font-size:19px}
   .store-card{padding:15px}
