@@ -116,6 +116,7 @@ const state = {
   foodStores: [],
   cafeStores: [],
   storesStatus: 'idle',   // idle | loading | ready | error
+  storePartial: false,
   storeKey: '',
   storeError: '',
   loadedCount: 0,
@@ -277,7 +278,10 @@ function placesBlockHtml(menu) {
   const note = filled > 0
     ? `<div class="places-note">‘${esc(menu.name)}’ 업종 매칭이 적어 가까운 음식점으로 채웠어요.</div>`
     : '';
-  return head + `<ul class="places">${rows}</ul>` + note;
+  const partial = state.storePartial
+    ? `<div class="places-note">일부 식당 정보만 불러왔어요. <button type="button" class="text-btn" data-act="retry-stores">다시 시도</button></div>`
+    : '';
+  return head + `<ul class="places">${rows}</ul>` + note + partial;
 }
 
 function placeRowHtml(store) {
@@ -420,7 +424,7 @@ async function fetchPage(page, lat, lon, radius) {
   const url = `${API_BASE}?serviceKey=${encodeURIComponent(API_KEY)}&radius=${radius}` +
     `&cx=${lon}&cy=${lat}&indsLclsCd=I2&type=json&numOfRows=${PAGE_ROWS}&pageNo=${page}`;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 15000);
+  const timer = setTimeout(() => controller.abort(), 12000);
   try {
     const res = await fetch(url, { signal: controller.signal });
     if (!res.ok) throw new Error('HTTP ' + res.status);
@@ -437,10 +441,10 @@ async function fetchPage(page, lat, lon, radius) {
 
 async function fetchStores(lat, lon, radius, onProgress) {
   const key = `${lat.toFixed(4)},${lon.toFixed(4)},${radius}`;
-  if (storeCache.has(key)) {
-    const cached = storeCache.get(key);
-    onProgress(cached.length);
-    return cached;
+  const hit = storeCache.get(key);
+  if (hit) {
+    onProgress(hit.list.length);
+    return hit;
   }
   const out = [];
   const collect = (items) => {
@@ -456,16 +460,20 @@ async function fetchStores(lat, lon, radius, onProgress) {
   collect(first.items);
 
   const pageCount = Math.min(MAX_PAGES, Math.max(1, Math.ceil((first.total || first.items.length) / PAGE_ROWS)));
+  let partial = false;
   if (pageCount > 1) {
     const rest = [];
     for (let p = 2; p <= pageCount; p++) rest.push(fetchPage(p, lat, lon, radius));
-    const results = await Promise.all(rest);
-    for (const r of results) collect(r.items);
+    const results = await Promise.allSettled(rest);
+    for (const r of results) {
+      if (r.status === 'fulfilled') collect(r.value.items);
+      else partial = true;
+    }
   }
 
   if (!out.length) throw new Error('empty');
-  storeCache.set(key, out);
-  return out;
+  if (!partial) storeCache.set(key, { list: out, partial: false });
+  return { list: out, partial };
 }
 
 function ensureStores() {
@@ -491,6 +499,14 @@ function ensureStores() {
 
   if (state.picks.length) renderResult();
 
+  // 오래 걸릴 때 안내 문구만 바꿔 준다(카드를 다시 그리지 않음).
+  setTimeout(() => {
+    if (token !== storeToken || state.storesStatus !== 'loading') return;
+    $$('.store-status[data-loading]').forEach(el => {
+      el.textContent = '주변 식당이 많아 조금 걸리고 있어요…';
+    });
+  }, 6000);
+
   fetchStores(lat, lon, radius, (count) => {
     if (token !== storeToken) return;
     state.loadedCount = count;
@@ -498,25 +514,27 @@ function ensureStores() {
     $$('.store-status[data-loading]').forEach(el => {
       el.textContent = `주변 식당 불러오는 중… ${count.toLocaleString('ko-KR')}곳 확인`;
     });
-  }).then((list) => {
+  }).then((result) => {
     if (token !== storeToken) return;
-    saveStoreCache(key, list);
-    applyStores(list);
+    if (!result.partial) saveStoreCache(key, result.list);
+    applyStores(result.list, result.partial);
   }).catch((err) => {
     if (token !== storeToken) return;
     console.error('주변 식당을 불러오지 못했습니다:', err);
     state.storesStatus = 'error';
+    state.storePartial = false;
     state.storeError = err && err.message;
     if (state.picks.length) renderResult();
     if (state.cafeOpen) renderCafes();
   });
 }
 
-function applyStores(list) {
+function applyStores(list, partial) {
   state.stores = list;
   state.foodStores = list.filter(s => !isCafe(s));
   state.cafeStores = list.filter(isCafe);
   state.storesStatus = 'ready';
+  state.storePartial = !!partial;
   state.loadedCount = list.length;
   placeCache.clear();
   if (state.picks.length) renderResult();
@@ -976,7 +994,8 @@ function bindEvents() {
       return;
     }
     if (act === 'retry-stores') {
-      state.storeKey = ''; state.storesStatus = 'idle';
+      state.storeKey = ''; state.storesStatus = 'idle'; state.storePartial = false;
+      try { localStorage.removeItem(LS.stores); } catch (e) {}
       ensureStores(); return;
     }
     if (act === 'share') {
