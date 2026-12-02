@@ -569,10 +569,20 @@ function placesForMenu(menu, limit = 3) {
   const scored = state.foodStores.map(store => ({ store, score: matchScore(store, menu) }));
   scored.sort((a, b) => (b.score - a.score) || (a.store.dist - b.store.dist));
 
-  const picked = scored.filter(x => x.score > 0).slice(0, limit);
+  // 같은 상호가 중복 등록된 경우(층·호 차이) 가장 가까운 한 곳만 남긴다.
+  const seen = new Set();
+  const unique = [];
+  for (const item of scored) {
+    const key = storeDisplayName(item.store).replace(/\s+/g, '');
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push(item);
+  }
+
+  const picked = unique.filter(x => x.score > 0).slice(0, limit);
   let filled = 0;
   if (picked.length < limit) {
-    const rest = scored.filter(x => x.score <= 0).sort((a, b) => a.store.dist - b.store.dist);
+    const rest = unique.filter(x => x.score <= 0).sort((a, b) => a.store.dist - b.store.dist);
     for (const item of rest) {
       if (picked.length >= limit) break;
       picked.push(item);
