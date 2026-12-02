@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>오늘 뭐 먹지? · 직장인 점심 결정</title>
+<meta name="description" content="상황과 예산만 고르면 메뉴와 내 주변 실제 식당을 바로 추천해 주는 직장인 점심 결정 사이트">
+<meta name="theme-color" content="#faf9f6">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%8D%BD%EF%B8%8F%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="./" aria-label="오늘 뭐 먹지? 처음으로">
+      <span class="brand-mark" aria-hidden="true">🍽️</span>
+      <span class="brand-text">오늘 뭐 먹지?</span>
+    </a>
+
+    <button type="button" class="loc-btn" id="locBtn" aria-haspopup="dialog" aria-controls="locDialog" title="위치·도보 거리 설정">
+      <span class="loc-pin" aria-hidden="true">📍</span>
+      <span class="loc-label" id="locLabel">서울 강남구</span>
+      <span class="loc-dot" aria-hidden="true">·</span>
+      <span class="loc-walk" id="walkLabel">도보 10분</span>
+    </button>
+
+    <button type="button" class="ghost-btn" id="manageBtn" aria-haspopup="dialog" aria-controls="manageDialog">
+      <span aria-hidden="true">⚙️</span><span class="ghost-text">메뉴 관리</span>
+    </button>
+  </div>
+</header>
+
+<main class="wrap">
+
+  <section class="panel filters" aria-label="추천 조건">
+    <div class="filter-row">
+      <span class="filter-label">상황</span>
+      <div class="chips" id="situationChips" role="group" aria-label="상황 선택"></div>
+    </div>
+    <div class="filter-row">
+      <span class="filter-label">예산</span>
+      <div class="chips" id="budgetChips" role="group" aria-label="식대 예산 선택"></div>
+    </div>
+    <div class="filter-foot">
+      <label class="switch" for="skipRecent">
+        <input type="checkbox" id="skipRecent">
+        <span class="switch-track" aria-hidden="true"></span>
+        <span class="switch-text">어제·최근 먹은 메뉴 빼기</span>
+      </label>
+      <span class="pool-count" id="poolCount"></span>
+    </div>
+  </section>
+
+  <section class="actions" aria-label="추천 받기">
+    <button type="button" class="btn primary" id="pickOne">
+      <span class="btn-emoji" aria-hidden="true">🎲</span> 1개 바로 뽑기
+    </button>
+    <button type="button" class="btn secondary" id="pickThree">
+      <span class="btn-emoji" aria-hidden="true">✨</span> 3개 후보 뽑기
+    </button>
+  </section>
+
+  <section id="result" class="result" aria-live="polite"></section>
+
+  <section id="cafePanel" class="panel cafe-panel" aria-label="식후 카페" hidden></section>
+
+  <section class="side-tools" aria-label="보조 기능">
+    <button type="button" class="tool-btn" id="dutchBtn">
+      <span class="tool-emoji" aria-hidden="true">🧮</span>
+      <span class="tool-title">1/N 더치페이 정산기</span>
+      <span class="tool-desc">식권 지원금까지 계산해서 단톡방 문구로</span>
+    </button>
+    <button type="button" class="tool-btn" id="manageBtn2">
+      <span class="tool-emoji" aria-hidden="true">⚙️</span>
+      <span class="tool-title">메뉴 풀 · 최근 기록</span>
+      <span class="tool-desc">회사 근처 메뉴 추가, 오늘 먹은 메뉴 관리</span>
+    </button>
+  </section>
+
+</main>
+
+<footer class="site-foot">
+  <p>주변 식당 정보는 <a href="https://www.data.go.kr/" target="_blank" rel="noopener">소상공인시장진흥공단 상가업소정보</a>를 실시간으로 불러옵니다. 가격은 메뉴 기준 대략적인 금액이에요.</p>
+</footer>
+
+<!-- 위치·거리 설정 -->
+<dialog id="locDialog" class="modal" aria-labelledby="locDialogTitle">
+  <div class="modal-head">
+    <h2 id="locDialogTitle">위치 · 거리 설정</h2>
+    <form method="dialog"><button class="icon-close" aria-label="닫기">✕</button></form>
+  </div>
+  <div class="modal-body">
+    <div class="current-loc">
+      <div class="current-loc-text">
+        <span class="field-label">지금 기준</span>
+        <strong id="dlgLocLabel">서울 강남구</strong>
+        <span class="current-loc-coord" id="dlgLocCoord"></span>
+      </div>
+      <button type="button" class="btn small green" id="gpsBtn">🛰️ 현재 위치로</button>
+    </div>
+    <p class="status" id="locStatus" aria-live="polite">위치 권한 팝업은 버튼을 눌렀을 때만 떠요.</p>
+
+    <div class="field">
+      <span class="field-label">도보 시간</span>
+      <div class="chips walk-chips" id="walkChips" role="group" aria-label="도보 시간 선택"></div>
+    </div>
+
+    <div class="field">
+      <label class="field-label" for="regionInput">지역 이름으로 찾기</label>
+      <div class="search-row">
+        <input id="regionInput" type="search" placeholder="예: 역삼역, 광화문, 판교" autocomplete="off" enterkeyhint="search">
+        <button type="button" class="btn small" id="regionSearchBtn">검색</button>
+      </div>
+      <ul class="search-results" id="regionResults" aria-live="polite"></ul>
+      <div class="quick-regions" id="quickRegions"></div>
+    </div>
+  </div>
+</dialog>
+
+<!-- 메뉴 관리 -->
+<dialog id="manageDialog" class="modal wide" aria-labelledby="manageDialogTitle">
+  <div class="modal-head">
+    <h2 id="manageDialogTitle">메뉴 관리</h2>
+    <form method="dialog"><button class="icon-close" aria-label="닫기">✕</button></form>
+  </div>
+  <div class="modal-body">
+
+    <section class="m-section">
+      <h3>내 메뉴 추가</h3>
+      <p class="m-hint">회사 근처에서 실제로 먹는 메뉴를 넣어 두면 추천에 섞여 나와요.</p>
+      <div class="add-form">
+        <div class="field">
+          <label class="field-label" for="newMenuName">메뉴 이름</label>
+          <input id="newMenuName" type="text" maxlength="20" placeholder="예: 순대국밥">
+        </div>
+        <div class="field">
+          <span class="field-label">상황 태그 <span class="muted">(복수 선택)</span></span>
+          <div class="tags-check" id="newMenuTags">
+            <label><input type="checkbox" value="quick"> ⏱️ 빨리·혼밥</label>
+            <label><input type="checkbox" value="light"> 🥗 가볍게</label>
+            <label><input type="checkbox" value="soup"> 🍲 국물·해장</label>
+            <label><input type="checkbox" value="team"> 👥 팀 점심</label>
+          </div>
+        </div>
+        <div class="field">
+          <label class="field-label" for="newMenuBudget">예산</label>
+          <select id="newMenuBudget">
+            <option value="u10">~1만 원</option>
+            <option value="m15">1~1.5만 원</option>
+            <option value="o15">1.5만 원+</option>
+          </select>
+        </div>
+        <div class="field">
+          <label class="field-label" for="newMenuKeywords">가게 매칭 키워드 <span class="muted">(선택, 쉼표로 구분)</span></label>
+          <input id="newMenuKeywords" type="text" placeholder="예: 국밥, 순대국, 국/탕/찌개류">
+        </div>
+        <div class="form-foot">
+          <span class="status" id="addMenuStatus" aria-live="polite"></span>
+          <button type="button" class="btn small" id="addMenuBtn">+ 추가</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="m-section">
+      <div class="m-section-head">
+        <h3>내가 추가한 메뉴 <span class="count-badge" id="customCount">0</span></h3>
+      </div>
+      <ul class="menu-list" id="customList"></ul>
+    </section>
+
+    <section class="m-section">
+      <details class="fold">
+        <summary>기본 메뉴 <span class="count-badge" id="baseCount">0</span> · 숨기기/되돌리기</summary>
+        <ul class="menu-list compact" id="baseList"></ul>
+      </details>
+      <div class="hidden-box" id="hiddenBox" hidden>
+        <span class="field-label">숨긴 기본 메뉴</span>
+        <ul class="menu-list" id="hiddenList"></ul>
+      </div>
+    </section>
+
+    <section class="m-section">
+      <div class="m-section-head">
+        <h3>최근 먹은 메뉴</h3>
+        <button type="button" class="text-btn" id="clearRecent">기록 초기화</button>
+      </div>
+      <p class="m-hint">최근 3일 안에 뽑은 메뉴는 '어제·최근 먹은 메뉴 빼기'가 켜져 있을 때 제외돼요.</p>
+      <ul class="recent-list" id="recentList"></ul>
+    </section>
+
+  </div>
+</dialog>
+
+<!-- 1/N 정산기 -->
+<dialog id="dutchDialog" class="modal" aria-labelledby="dutchDialogTitle">
+  <div class="modal-head">
+    <h2 id="dutchDialogTitle">🧮 1/N 더치페이 정산기</h2>
+    <form method="dialog"><button class="icon-close" aria-label="닫기">✕</button></form>
+  </div>
+  <div class="modal-body">
+    <div class="field-grid">
+      <div class="field">
+        <label class="field-label" for="dutchTotal">총 금액</label>
+        <div class="input-unit">
+          <input id="dutchTotal" type="number" inputmode="numeric" min="0" step="100" value="45000">
+          <span>원</span>
+        </div>
+      </div>
+      <div class="field">
+        <label class="field-label" for="dutchPeople">인원수</label>
+        <div class="input-unit">
+          <input id="dutchPeople" type="number" inputmode="numeric" min="1" step="1" value="4">
+          <span>명</span>
+        </div>
+      </div>
+      <div class="field span2">
+        <label class="field-label" for="dutchSupport">1인당 식권 지원금 <span class="muted">(없으면 0)</span></label>
+        <div class="input-unit">
+          <input id="dutchSupport" type="number" inputmode="numeric" min="0" step="1000" value="0">
+          <span>원</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="calc" id="dutchResult"></div>
+
+    <div class="msg-box">
+      <pre id="dutchMsg"></pre>
+      <button type="button" class="btn small" id="dutchCopy">복사</button>
+    </div>
+  </div>
+</dialog>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<script src="app.js"></script>
+</body>
+</html>

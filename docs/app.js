@@ -1,0 +1,1126 @@
+'use strict';
+
+/* ══════════════════════════════════════════════
+   오늘 뭐 먹지? — 직장인 점심 결정 앱
+   - 메뉴 풀에서 뽑기 + 내 주변 실제 식당(상권정보 API) 매칭
+   ══════════════════════════════════════════════ */
+
+/* ── 기본 설정 ─────────────────────────────── */
+const DEFAULT_LOCATION = { label: '서울 강남구', lat: 37.4979, lon: 127.0276, source: 'default' };
+const METERS_PER_MIN = 80;            // 도보 1분 ≈ 80m
+const WALK_OPTIONS = [5, 10, 15];
+const API_BASE = 'https://apis.data.go.kr/B553077/api/open/sdsc2/storeListInRadius';
+const API_KEY = 'kR6aAWxwJefjce+4AgLkRgiVoYqR6DGGIk1uk4u7iBC0CeXbqBv0LGsigA8RJ2thvH1z8kGHpLynN/YX0OKNFA==';
+const RECENT_KEEP_DAYS = 3;
+const DAY_MS = 86400000;
+const MAX_PAGES = 5;
+const PAGE_ROWS = 1000;
+
+const SITUATIONS = [
+  { key: 'all',   label: '전체' },
+  { key: 'quick', label: '⏱️ 빨리·혼밥' },
+  { key: 'light', label: '🥗 가볍게(식곤증↓)' },
+  { key: 'soup',  label: '🍲 국물·해장' },
+  { key: 'team',  label: '👥 팀 점심(4인+)' },
+];
+const BUDGETS = [
+  { key: 'all', label: '전체' },
+  { key: 'u10', label: '~1만 원' },
+  { key: 'm15', label: '1-1.5만 원' },
+  { key: 'o15', label: '1.5만 원+' },
+];
+const BUDGET_LABEL = { u10: '~1만 원', m15: '1-1.5만 원', o15: '1.5만 원+' };
+const TAG_LABEL = { quick: '⏱️ 빨리·혼밥', light: '🥗 가볍게', soup: '🍲 국물·해장', team: '👥 팀 점심' };
+
+/* 기본 메뉴 풀: match는 상권정보 업종명(중분류/소분류/상호명)에 걸리는 키워드 */
+const BASE_MENUS = [
+  { name: '김치찌개', emoji: '🥘', cat: '한식', tags: ['soup', 'team'], budget: 'u10', price: '약 8,500원', match: ['국/탕/찌개류', '찌개', '김치찌개'] },
+  { name: '된장찌개', emoji: '🍲', cat: '한식', tags: ['soup', 'team'], budget: 'u10', price: '약 8,000원', match: ['국/탕/찌개류', '찌개', '된장'] },
+  { name: '순두부찌개', emoji: '🍲', cat: '한식', tags: ['soup'], budget: 'u10', price: '약 8,500원', match: ['국/탕/찌개류', '순두부'] },
+  { name: '부대찌개', emoji: '🍲', cat: '한식', tags: ['soup', 'team'], budget: 'm15', price: '약 11,000원', match: ['국/탕/찌개류', '부대찌개'] },
+  { name: '국밥', emoji: '🥣', cat: '한식', tags: ['soup', 'quick'], budget: 'u10', price: '약 9,000원', match: ['국/탕/찌개류', '국밥', '순대국', '돼지국밥'] },
+  { name: '설렁탕', emoji: '🍲', cat: '한식', tags: ['soup'], budget: 'm15', price: '약 12,000원', match: ['국/탕/찌개류', '설렁탕', '곰탕'] },
+  { name: '갈비탕', emoji: '🍲', cat: '한식', tags: ['soup', 'team'], budget: 'o15', price: '약 16,000원', match: ['국/탕/찌개류', '갈비탕'] },
+  { name: '감자탕', emoji: '🍲', cat: '한식', tags: ['soup', 'team'], budget: 'o15', price: '약 17,000원', match: ['국/탕/찌개류', '감자탕', '뼈해장국'] },
+  { name: '샤브샤브', emoji: '🍲', cat: '한식', tags: ['soup', 'team'], budget: 'o15', price: '약 18,000원', match: ['국/탕/찌개류', '샤브샤브'] },
+  { name: '칼국수', emoji: '🍜', cat: '한식', tags: ['soup', 'quick'], budget: 'u10', price: '약 8,000원', match: ['국수/칼국수', '칼국수'] },
+  { name: '잔치국수', emoji: '🍜', cat: '한식', tags: ['quick', 'light'], budget: 'u10', price: '약 7,000원', match: ['국수/칼국수', '국수'] },
+  { name: '냉면', emoji: '🍜', cat: '한식', tags: ['light', 'quick'], budget: 'u10', price: '약 9,500원', match: ['냉면/밀면', '냉면'] },
+  { name: '백반·가정식', emoji: '🍱', cat: '한식', tags: ['team'], budget: 'u10', price: '약 8,000원', match: ['백반/한정식', '백반', '한정식', '가정식'] },
+  { name: '제육볶음', emoji: '🥩', cat: '한식', tags: ['team'], budget: 'u10', price: '약 9,000원', match: ['백반/한정식', '돼지고기 구이/찜', '제육'] },
+  { name: '비빔밥', emoji: '🥗', cat: '한식', tags: ['light'], budget: 'u10', price: '약 9,000원', match: ['백반/한정식', '비빔밥'] },
+  { name: '삼겹살·구이', emoji: '🥓', cat: '한식', tags: ['team'], budget: 'o15', price: '약 18,000원', match: ['돼지고기 구이/찜', '소고기 구이/찜', '삼겹살', '갈비'] },
+  { name: '김밥', emoji: '🍙', cat: '분식', tags: ['quick', 'light'], budget: 'u10', price: '약 4,500원', match: ['김밥/만두/분식', '김밥'] },
+  { name: '분식(떡볶이·라면)', emoji: '🍢', cat: '분식', tags: ['quick'], budget: 'u10', price: '약 6,000원', match: ['김밥/만두/분식', '분식', '떡볶이', '라면'] },
+  { name: '만두', emoji: '🥟', cat: '분식', tags: ['quick', 'light'], budget: 'u10', price: '약 7,000원', match: ['김밥/만두/분식', '만두'] },
+  { name: '초밥', emoji: '🍣', cat: '일식', tags: ['light', 'team'], budget: 'm15', price: '약 13,000원', match: ['일식 회/초밥', '초밥', '스시'] },
+  { name: '회·사시미', emoji: '🐟', cat: '일식', tags: ['team', 'light'], budget: 'o15', price: '약 22,000원', match: ['일식 회/초밥', '횟집', '회'] },
+  { name: '돈가스', emoji: '🐖', cat: '일식', tags: ['quick'], budget: 'm15', price: '약 11,000원', match: ['일식 카레/돈가스/덮밥', '경양식', '돈가스', '돈카츠'] },
+  { name: '덮밥(규동)', emoji: '🍚', cat: '일식', tags: ['quick'], budget: 'm15', price: '약 11,000원', match: ['일식 카레/돈가스/덮밥', '덮밥', '규동'] },
+  { name: '라멘', emoji: '🍜', cat: '일식', tags: ['soup', 'quick'], budget: 'm15', price: '약 11,000원', match: ['일식 면 요리', '라멘'] },
+  { name: '우동', emoji: '🍜', cat: '일식', tags: ['soup', 'light'], budget: 'u10', price: '약 8,500원', match: ['일식 면 요리', '우동'] },
+  { name: '짜장면', emoji: '🥡', cat: '중식', tags: ['quick'], budget: 'u10', price: '약 7,500원', match: ['중국집', '짜장'] },
+  { name: '짬뽕', emoji: '🌶️', cat: '중식', tags: ['soup'], budget: 'm15', price: '약 10,000원', match: ['중국집', '짬뽕'] },
+  { name: '마라탕', emoji: '🍲', cat: '중식', tags: ['soup'], budget: 'm15', price: '약 12,000원', match: ['마라탕/훠궈', '마라'] },
+  { name: '쌀국수', emoji: '🍜', cat: '아시안', tags: ['light', 'soup'], budget: 'm15', price: '약 11,000원', match: ['베트남식 전문', '쌀국수', '국수'] },
+  { name: '파스타', emoji: '🍝', cat: '양식', tags: ['team'], budget: 'm15', price: '약 14,000원', match: ['파스타/스테이크', '파스타'] },
+  { name: '스테이크·양식', emoji: '🥩', cat: '양식', tags: ['team'], budget: 'o15', price: '약 25,000원', match: ['파스타/스테이크', '경양식', '기타 서양식 음식점', '스테이크'] },
+  { name: '버거', emoji: '🍔', cat: '양식', tags: ['quick'], budget: 'u10', price: '약 8,000원', match: ['버거', '수제버거'] },
+  { name: '샌드위치', emoji: '🥪', cat: '양식', tags: ['quick', 'light'], budget: 'u10', price: '약 7,000원', match: ['토스트/샌드위치/샐러드', '샌드위치', '토스트'] },
+  { name: '샐러드·포케', emoji: '🥗', cat: '양식', tags: ['light', 'quick'], budget: 'm15', price: '약 12,000원', match: ['토스트/샌드위치/샐러드', '샐러드', '포케'] },
+  { name: '스테이크 샐러드', emoji: '🥗', cat: '양식', tags: ['light', 'quick'], budget: 'o15', price: '약 18,000원', match: ['토스트/샌드위치/샐러드', '샐러드'] },
+  { name: '치킨', emoji: '🍗', cat: '기타', tags: ['team'], budget: 'm15', price: '약 15,000원', match: ['치킨', '닭'] },
+  { name: '피자', emoji: '🍕', cat: '양식', tags: ['team'], budget: 'o15', price: '약 18,000원', match: ['피자'] },
+  { name: '족발·보쌈', emoji: '🍖', cat: '한식', tags: ['team'], budget: 'o15', price: '약 20,000원', match: ['족발/보쌈', '족발', '보쌈'] },
+  { name: '곱창·막창', emoji: '🔥', cat: '한식', tags: ['team'], budget: 'o15', price: '약 20,000원', match: ['곱창 전골/구이', '곱창', '막창'] },
+  { name: '닭갈비', emoji: '🍗', cat: '한식', tags: ['team'], budget: 'm15', price: '약 13,000원', match: ['닭/오리고기 구이/찜', '닭갈비'] },
+  { name: '구내식당', emoji: '🏢', cat: '기타', tags: ['quick', 'team'], budget: 'u10', price: '약 6,000원', match: ['구내식당'] },
+  { name: '뷔페', emoji: '🍽️', cat: '기타', tags: ['team'], budget: 'o15', price: '약 20,000원', match: ['뷔페'] },
+  { name: '장어덮밥', emoji: '🐍', cat: '일식', tags: ['quick'], budget: 'o15', price: '약 25,000원', match: ['일식 카레/돈가스/덮밥', '장어', '덮밥'] },
+];
+
+/* ── 저장소 ────────────────────────────────── */
+const LS = {
+  settings: 'lunch.v1.settings',
+  recent: 'lunch.v1.recent',
+  custom: 'lunch.v1.custom',
+  hidden: 'lunch.v1.hidden',
+  stores: 'lunch.v1.stores',
+};
+function lsGet(key, fallback) {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : fallback;
+  } catch (e) { return fallback; }
+}
+function lsSet(key, value) {
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) { /* 저장 실패는 조용히 */ }
+}
+
+/* ── 상태 ──────────────────────────────────── */
+const state = {
+  location: { ...DEFAULT_LOCATION },
+  walk: 10,
+  radius: 800,
+  situation: 'all',
+  budget: 'all',
+  skipRecent: false,
+  vetoed: new Set(),
+  picks: [],
+  mode: 'intro',
+  drawNote: '',
+  customMenus: [],
+  hiddenMenus: [],
+  recent: [],
+  stores: [],
+  foodStores: [],
+  cafeStores: [],
+  storesStatus: 'idle',   // idle | loading | ready | error
+  storeKey: '',
+  storeError: '',
+  loadedCount: 0,
+  cafeOpen: false,
+  regionResults: [],
+};
+let storeToken = 0;
+const storeCache = new Map();
+const placeCache = new Map();
+
+/* ── 작은 도구 ─────────────────────────────── */
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+function esc(str) {
+  return String(str == null ? '' : str)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+function won(n) { return Math.round(n).toLocaleString('ko-KR') + '원'; }
+function shuffle(arr) {
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+function walkMin(meters) { return Math.max(1, Math.round(meters / METERS_PER_MIN)); }
+function fmtDist(meters) {
+  if (meters < 1000) return Math.round(meters) + 'm';
+  return (meters / 1000).toFixed(1) + 'km';
+}
+function haversine(lat1, lon1, lat2, lon2) {
+  const R = 6371000;
+  const dLat = (lat2 - lat1) * Math.PI / 180;
+  const dLon = (lon2 - lon1) * Math.PI / 180;
+  const a = Math.sin(dLat / 2) ** 2 +
+    Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(a));
+}
+let toastTimer = null;
+function toast(message) {
+  const el = $('#toast');
+  el.textContent = message;
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 2400);
+}
+function statusEl(sel, text, kind) {
+  const el = $(sel);
+  if (!el) return;
+  el.textContent = text;
+  el.className = 'status' + (kind ? ' ' + kind : '');
+}
+
+/* ── 메뉴 풀 ───────────────────────────────── */
+function allMenus() {
+  const base = BASE_MENUS
+    .filter(m => !state.hiddenMenus.includes(m.name))
+    .map(m => ({ ...m, custom: false }));
+  return base.concat(state.customMenus.map(m => ({ ...m, custom: true })));
+}
+function buildPool() {
+  let list = allMenus();
+  if (state.situation !== 'all') list = list.filter(m => (m.tags || []).includes(state.situation));
+  if (state.budget !== 'all') list = list.filter(m => m.budget === state.budget);
+  return list;
+}
+function recentNameSet(days) {
+  const from = Date.now() - days * DAY_MS;
+  return new Set(state.recent.filter(r => r.at >= from).map(r => r.name));
+}
+function recordEaten(menu) {
+  state.recent = [{ name: menu.name, at: Date.now() }]
+    .concat(state.recent.filter(r => r.name !== menu.name))
+    .slice(0, 40);
+  lsSet(LS.recent, state.recent);
+}
+
+/* ── 화면: 조건 ─────────────────────────────── */
+function renderChips() {
+  $('#situationChips').innerHTML = SITUATIONS.map(s =>
+    `<button type="button" class="chip" data-key="${s.key}" aria-pressed="${state.situation === s.key}">${esc(s.label)}</button>`
+  ).join('');
+  $('#budgetChips').innerHTML = BUDGETS.map(b =>
+    `<button type="button" class="chip" data-key="${b.key}" aria-pressed="${state.budget === b.key}">${esc(b.label)}</button>`
+  ).join('');
+}
+function updatePoolCount() {
+  const base = buildPool();
+  const left = base.filter(m => !state.vetoed.has(m.name)).length;
+  $('#poolCount').textContent = `메뉴 후보 ${left}개` + (state.vetoed.size ? ` · 이번에 ${state.vetoed.size}개 제외` : '');
+}
+
+/* ── 화면: 결과 ─────────────────────────────── */
+function renderIntro() {
+  state.mode = 'intro';
+  state.picks = [];
+  $('#result').innerHTML = `
+    <div class="empty-card">
+      <div class="empty-emoji">🍽️</div>
+      <h2>점심 고민, 3초면 끝</h2>
+      <p>상황과 예산만 고르고 버튼 한 번 누르면<br>메뉴랑 내 주변 실제 식당까지 같이 찾아드려요.</p>
+      <ol class="steps">
+        <li><b>1</b>조건 고르기</li>
+        <li><b>2</b>뽑기</li>
+        <li><b>3</b>지도로 바로 가기</li>
+      </ol>
+    </div>`;
+}
+
+function menuCardHtml(menu, index) {
+  const tags = (menu.tags || []).map(t => `<span class="tag">${esc(TAG_LABEL[t] || t)}</span>`).join('');
+  const places = placesBlockHtml(menu);
+  const choose = state.mode === 'one'
+    ? '<div class="recorded-note">✓ 오늘 먹은 메뉴로 기록했어요</div>'
+    : `<button type="button" class="card-choose" data-act="choose" data-index="${index}">✔ 이걸로 결정</button>`;
+  return `
+    <article class="menu-card" data-menu="${esc(menu.name)}">
+      <div class="menu-head">
+        <span class="menu-emoji" aria-hidden="true">${esc(menu.emoji || '🍽️')}</span>
+        <div>
+          <h2 class="menu-name">${esc(menu.name)}</h2>
+          <p class="menu-meta">${esc(menu.cat || '메뉴')} · ${esc(menu.price || '')} <span class="price-tag">${esc(BUDGET_LABEL[menu.budget] || '')}</span></p>
+        </div>
+      </div>
+      ${tags ? `<div class="tag-row">${tags}</div>` : ''}
+      ${places}
+      ${choose}
+    </article>`;
+}
+
+function placesBlockHtml(menu) {
+  const head = `
+    <div class="places-head">
+      <span class="places-title">📍 내 주변 실제 식당</span>
+      <span class="places-radius">도보 ${state.walk}분 · ${state.radius}m</span>
+    </div>`;
+
+  if (state.storesStatus === 'loading') {
+    return head + `
+      <div class="store-status" data-loading="1">주변 식당 불러오는 중… ${state.loadedCount ? state.loadedCount.toLocaleString('ko-KR') + '곳 확인' : ''}</div>
+      <div class="places">${[0, 1, 2].map(() => `
+        <div class="skeleton-row"><div class="sk-block">
+          <div class="sk-line w1"></div><div class="sk-line w2"></div><div class="sk-line w3"></div>
+        </div></div>`).join('')}</div>`;
+  }
+  if (state.storesStatus === 'error') {
+    return head + `<div class="store-status error">주변 식당을 못 불러왔어요. <button type="button" class="text-btn" data-act="retry-stores">다시 시도</button></div>`;
+  }
+  if (state.storesStatus !== 'ready') {
+    return head + `<div class="store-status">위치를 확인하면 주변 식당을 찾아드려요.</div>`;
+  }
+
+  const { items, filled } = placesForMenu(menu);
+  if (!items.length) {
+    return head + `<div class="places-empty">반경 안에서 음식점을 찾지 못했어요. 도보 시간을 늘려 보세요.</div>`;
+  }
+  const rows = items.map(placeRowHtml).join('');
+  const note = filled > 0
+    ? `<div class="places-note">‘${esc(menu.name)}’ 업종 매칭이 적어 가까운 음식점으로 채웠어요.</div>`
+    : '';
+  return head + `<ul class="places">${rows}</ul>` + note;
+}
+
+function placeRowHtml(store) {
+  const name = storeDisplayName(store);
+  return `
+    <li class="place">
+      <div class="place-main">
+        <div class="place-top">
+          <span class="place-name">${esc(name)}</span>
+          <span class="place-cat">${esc(store.mcls)}${store.sub ? ' · ' + esc(store.sub) : ''}</span>
+        </div>
+        <div class="place-meta">
+          <span class="place-dist">${fmtDist(store.dist)} · 도보 ${walkMin(store.dist)}분</span>
+          ${store.addr ? `<span class="place-addr">${esc(store.addr)}</span>` : ''}
+        </div>
+      </div>
+      <div class="place-links">
+        <a class="map-link kakao" href="${kakaoUrl(store)}" target="_blank" rel="noopener noreferrer">카카오맵</a>
+        <a class="map-link naver" href="${naverUrl(store)}" target="_blank" rel="noopener noreferrer">네이버</a>
+      </div>
+    </li>`;
+}
+
+function renderResult() {
+  if (!state.picks.length) { renderIntro(); return; }
+  const cards = state.picks.map((m, i) => menuCardHtml(m, i)).join('');
+  const vetoCount = state.vetoed.size;
+  const head = `
+    <div class="result-head">
+      <h2 class="result-title">${state.mode === 'one' ? '오늘의 점심' : '점심 후보 ' + state.picks.length + '개'}</h2>
+      ${state.drawNote ? `<span class="result-note">${esc(state.drawNote)}</span>` : ''}
+    </div>`;
+  const actions = `
+    <div class="result-actions">
+      <button type="button" class="chip-btn" data-act="veto">🚫 이 메뉴 빼고 다시</button>
+      <button type="button" class="chip-btn" data-act="share">📋 단톡방 공유 복사</button>
+      <button type="button" class="chip-btn" data-act="cafe">☕ 식후 카페 찾기</button>
+      ${vetoCount ? `<span class="veto-note">이번에 뺀 메뉴 ${vetoCount}개 · <button type="button" data-act="reset-veto">초기화</button></span>` : ''}
+    </div>`;
+
+  if (state.mode === 'one') {
+    $('#result').innerHTML = `<div class="single-wrap">${head}<div class="cards one">${cards}</div>${actions}</div>`;
+  } else {
+    $('#result').innerHTML = `${head}<div class="cards three">${cards}</div>${actions}`;
+  }
+  updatePoolCount();
+}
+
+function renderEmptyPool(reason) {
+  const isVeto = reason === 'veto';
+  state.picks = [];
+  state.mode = 'intro';
+  state.drawNote = '';
+  $('#result').innerHTML = `
+    <div class="empty-card">
+      <div class="empty-emoji">${isVeto ? '🙅' : '🤷'}</div>
+      <h2>${isVeto ? '뺀 메뉴가 너무 많아요' : '조건에 맞는 메뉴가 없어요'}</h2>
+      <p>${isVeto ? '이번에 제외한 메뉴를 되돌리면 다시 뽑을 수 있어요.' : '상황이나 예산을 조금 넓혀 보세요.'}</p>
+      <button type="button" class="btn small" data-act="${isVeto ? 'reset-veto' : 'reset-filters'}">${isVeto ? '제외 초기화' : '조건 초기화'}</button>
+    </div>`;
+}
+
+/* ── 뽑기 ─────────────────────────────────── */
+function draw(count) {
+  const base = buildPool();
+  if (!base.length) { renderEmptyPool('filters'); return; }
+
+  let list = base.filter(m => !state.vetoed.has(m.name));
+  if (!list.length) { renderEmptyPool('veto'); return; }
+
+  let note = '';
+  if (state.skipRecent) {
+    const recent = recentNameSet(RECENT_KEEP_DAYS);
+    const fresh = list.filter(m => !recent.has(m.name));
+    if (fresh.length) list = fresh;
+    else note = '최근 먹은 메뉴까지 포함했어요';
+  }
+
+  const picked = shuffle(list.slice()).slice(0, Math.min(count, list.length));
+  if (picked.length < count) note = `조건에 맞는 메뉴가 ${picked.length}개뿐이에요`;
+
+  state.picks = picked;
+  state.mode = count === 1 ? 'one' : 'three';
+  state.drawNote = note;
+  if (count === 1) recordEaten(picked[0]);
+
+  renderResult();
+  ensureStores();
+}
+
+function vetoAndRedraw() {
+  if (!state.picks.length) return;
+  state.picks.forEach(m => state.vetoed.add(m.name));
+  draw(state.mode === 'three' ? 3 : 1);
+}
+
+/* ── 주변 식당 API ─────────────────────────── */
+function normalizeItems(items) {
+  if (!items) return [];
+  if (Array.isArray(items)) return items;
+  if (Array.isArray(items.item)) return items.item;
+  if (items.item) return [items.item];
+  return [];
+}
+const CAFE_WORDS = ['카페', '커피', '음료', '찻집'];
+function isCafe(store) {
+  const text = store.mcls + ' ' + store.sub;
+  return CAFE_WORDS.some(w => text.includes(w));
+}
+function shapeStore(raw, lat, lon) {
+  const sLat = parseFloat(raw.lat);
+  const sLon = parseFloat(raw.lon);
+  if (!isFinite(sLat) || !isFinite(sLon)) return null;
+  const mcls = (raw.indsMclsNm || '음식점').trim();
+  const sub = (raw.indsSclsNm || '').trim();
+  if (mcls === '주점') return null; // 술집은 점심 추천에서 제외
+  const dist = Math.round(haversine(lat, lon, sLat, sLon));
+  return {
+    id: raw.bizesId || '',
+    name: (raw.bizesNm || '').trim(),
+    branch: (raw.brchNm || '').trim(),
+    mcls, sub,
+    addr: (raw.rdnmAdr || raw.lnoAdr || '').trim(),
+    lat: sLat, lon: sLon, dist,
+  };
+}
+function storeDisplayName(store) {
+  if (!store.branch) return store.name;
+  if (store.name.includes(store.branch)) return store.name;
+  return store.name + ' ' + store.branch;
+}
+function kakaoUrl(store) {
+  return 'https://map.kakao.com/?q=' + encodeURIComponent(storeDisplayName(store) + ' ' + store.addr);
+}
+function naverUrl(store) {
+  return 'https://map.naver.com/v5/search/' + encodeURIComponent(storeDisplayName(store) + ' ' + store.addr);
+}
+
+async function fetchPage(page, lat, lon, radius) {
+  const url = `${API_BASE}?serviceKey=${encodeURIComponent(API_KEY)}&radius=${radius}` +
+    `&cx=${lon}&cy=${lat}&indsLclsCd=I2&type=json&numOfRows=${PAGE_ROWS}&pageNo=${page}`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15000);
+  try {
+    const res = await fetch(url, { signal: controller.signal });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const data = await res.json();
+    const body = (data && data.body) || {};
+    return {
+      items: normalizeItems(body.items),
+      total: Number(body.totalCount || 0),
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function fetchStores(lat, lon, radius, onProgress) {
+  const key = `${lat.toFixed(4)},${lon.toFixed(4)},${radius}`;
+  if (storeCache.has(key)) {
+    const cached = storeCache.get(key);
+    onProgress(cached.length);
+    return cached;
+  }
+  const out = [];
+  const collect = (items) => {
+    for (const raw of items) {
+      const store = shapeStore(raw, lat, lon);
+      if (store) out.push(store);
+    }
+    onProgress(out.length);
+  };
+
+  // 1페이지로 전체 건수를 확인한 뒤, 나머지 페이지는 동시에 받아 대기 시간을 줄인다.
+  const first = await fetchPage(1, lat, lon, radius);
+  collect(first.items);
+
+  const pageCount = Math.min(MAX_PAGES, Math.max(1, Math.ceil((first.total || first.items.length) / PAGE_ROWS)));
+  if (pageCount > 1) {
+    const rest = [];
+    for (let p = 2; p <= pageCount; p++) rest.push(fetchPage(p, lat, lon, radius));
+    const results = await Promise.all(rest);
+    for (const r of results) collect(r.items);
+  }
+
+  if (!out.length) throw new Error('empty');
+  storeCache.set(key, out);
+  return out;
+}
+
+function ensureStores() {
+  const lat = state.location.lat;
+  const lon = state.location.lon;
+  const radius = state.radius;
+  const key = `${lat.toFixed(4)},${lon.toFixed(4)},${radius}`;
+
+  if (state.storeKey === key && (state.storesStatus === 'ready' || state.storesStatus === 'loading')) return;
+
+  state.storeKey = key;
+  state.stores = [];
+  state.foodStores = [];
+  state.cafeStores = [];
+  state.loadedCount = 0;
+  const token = ++storeToken;   // 진행 중이던 다른 위치 요청은 무효로 만든다.
+
+  // 같은 위치를 최근에 불러왔으면 저장된 목록을 먼저 쓴다(상가정보는 월 단위 갱신).
+  const cached = loadStoreCache(key);
+  if (cached) { applyStores(cached); return; }
+
+  state.storesStatus = 'loading';
+
+  if (state.picks.length) renderResult();
+
+  fetchStores(lat, lon, radius, (count) => {
+    if (token !== storeToken) return;
+    state.loadedCount = count;
+    // 페이지가 올 때마다 카드를 다시 그리면 깜박이므로, 진행 숫자만 갱신한다.
+    $$('.store-status[data-loading]').forEach(el => {
+      el.textContent = `주변 식당 불러오는 중… ${count.toLocaleString('ko-KR')}곳 확인`;
+    });
+  }).then((list) => {
+    if (token !== storeToken) return;
+    saveStoreCache(key, list);
+    applyStores(list);
+  }).catch((err) => {
+    if (token !== storeToken) return;
+    console.error('주변 식당을 불러오지 못했습니다:', err);
+    state.storesStatus = 'error';
+    state.storeError = err && err.message;
+    if (state.picks.length) renderResult();
+    if (state.cafeOpen) renderCafes();
+  });
+}
+
+function applyStores(list) {
+  state.stores = list;
+  state.foodStores = list.filter(s => !isCafe(s));
+  state.cafeStores = list.filter(isCafe);
+  state.storesStatus = 'ready';
+  state.loadedCount = list.length;
+  placeCache.clear();
+  if (state.picks.length) renderResult();
+  if (state.cafeOpen) renderCafes();
+}
+
+/* 상가정보는 월 단위로 갱신되므로, 같은 위치 목록을 7일간 저장해 다시 쓴다. */
+function loadStoreCache(key) {
+  try {
+    const raw = localStorage.getItem(LS.stores);
+    if (!raw) return null;
+    const obj = JSON.parse(raw);
+    if (!obj || obj.key !== key || !Array.isArray(obj.list) || !obj.list.length) return null;
+    if (Date.now() - Number(obj.at || 0) > 7 * DAY_MS) return null;
+    return obj.list.map(x => ({
+      id: x.i || '', name: x.n || '', branch: x.b || '',
+      mcls: x.m || '음식점', sub: x.s || '', addr: x.a || '',
+      lat: Number(x.la), lon: Number(x.lo), dist: Number(x.d) || 0,
+    })).filter(s => isFinite(s.lat) && isFinite(s.lon));
+  } catch (e) { return null; }
+}
+function saveStoreCache(key, list) {
+  try {
+    const slim = list.map(s => ({
+      i: s.id, n: s.name, b: s.branch, m: s.mcls, s: s.sub, a: s.addr,
+      la: Math.round(s.lat * 100000) / 100000, lo: Math.round(s.lon * 100000) / 100000, d: s.dist,
+    }));
+    localStorage.setItem(LS.stores, JSON.stringify({ key, at: Date.now(), list: slim }));
+  } catch (e) { /* 용량 초과 등은 무시하고 다음에 다시 받는다 */ }
+}
+
+function matchScore(store, menu) {
+  const name = storeDisplayName(store);
+  let score = 0;
+  const terms = menu.match || [];
+  for (const raw of terms) {
+    const term = String(raw || '').trim();
+    if (!term) continue;
+    if (store.sub.includes(term)) score += 5;
+    else if (store.mcls.includes(term)) score += 2;
+    if (name.includes(term)) score += 6;
+  }
+  return score;
+}
+
+function placesForMenu(menu, limit = 3) {
+  const cacheKey = state.storeKey + '|' + menu.name + '|' + limit;
+  if (placeCache.has(cacheKey)) return placeCache.get(cacheKey);
+
+  const scored = state.foodStores.map(store => ({ store, score: matchScore(store, menu) }));
+  scored.sort((a, b) => (b.score - a.score) || (a.store.dist - b.store.dist));
+
+  const picked = scored.filter(x => x.score > 0).slice(0, limit);
+  let filled = 0;
+  if (picked.length < limit) {
+    const rest = scored.filter(x => x.score <= 0).sort((a, b) => a.store.dist - b.store.dist);
+    for (const item of rest) {
+      if (picked.length >= limit) break;
+      picked.push(item);
+      filled++;
+    }
+  }
+  const result = { items: picked.map(x => x.store), filled };
+  placeCache.set(cacheKey, result);
+  return result;
+}
+
+/* ── 식후 카페 ─────────────────────────────── */
+function renderCafes() {
+  const panel = $('#cafePanel');
+  panel.hidden = false;
+  state.cafeOpen = true;
+
+  if (state.storesStatus === 'loading') {
+    panel.innerHTML = `<div class="cafe-head"><h2 class="cafe-title">☕ 식후 카페</h2><button type="button" class="icon-btn" data-cafe="close" aria-label="닫기">✕</button></div>
+      <div class="store-status">카페 목록 불러오는 중…</div>`;
+    return;
+  }
+  if (state.storesStatus === 'error') {
+    panel.innerHTML = `<div class="cafe-head"><h2 class="cafe-title">☕ 식후 카페</h2><button type="button" class="icon-btn" data-cafe="close" aria-label="닫기">✕</button></div>
+      <div class="store-status error">주변 정보를 못 불러왔어요. <button type="button" class="text-btn" data-cafe="retry">다시 시도</button></div>`;
+    return;
+  }
+  if (state.storesStatus !== 'ready') {
+    panel.innerHTML = `<div class="cafe-head"><h2 class="cafe-title">☕ 식후 카페</h2><button type="button" class="icon-btn" data-cafe="close" aria-label="닫기">✕</button></div>
+      <div class="store-status">위치를 확인하면 가까운 카페를 찾아드려요.</div>`;
+    ensureStores();
+    return;
+  }
+
+  const cafes = state.cafeStores.slice().sort((a, b) => a.dist - b.dist).slice(0, 5);
+  const body = cafes.length
+    ? `<ul class="places">${cafes.map(placeRowHtml).join('')}</ul>`
+    : `<div class="places-empty">반경 ${state.radius}m 안에 카페가 없어요. 도보 시간을 늘려 보세요.</div>`;
+
+  panel.innerHTML = `
+    <div class="cafe-head">
+      <div>
+        <h2 class="cafe-title">☕ 식후 카페</h2>
+        <span class="cafe-sub">${esc(state.location.label)} · 도보 ${state.walk}분 안 ${cafes.length}곳 (기본 추천에서는 빠져 있어요)</span>
+      </div>
+      <button type="button" class="icon-btn" data-cafe="close" aria-label="닫기">✕</button>
+    </div>
+    ${body}`;
+}
+
+function closeCafes() {
+  state.cafeOpen = false;
+  $('#cafePanel').hidden = true;
+  $('#cafePanel').innerHTML = '';
+}
+
+/* ── 공유 문구 ─────────────────────────────── */
+function topPlaceOf(menu) {
+  if (state.storesStatus !== 'ready') return null;
+  const res = placesForMenu(menu, 1);
+  return res.items[0] || null;
+}
+function buildShareText() {
+  const picks = state.picks;
+  if (!picks.length) return '';
+  const lines = [];
+  if (picks.length === 1) {
+    const m = picks[0];
+    lines.push(`[오늘 점심] ${m.emoji || '🍽️'} ${m.name} · ${BUDGET_LABEL[m.budget] || ''}`);
+    lines.push(`📍 ${state.location.label} · 도보 ${state.walk}분`);
+    const place = topPlaceOf(m);
+    if (place) {
+      lines.push(`🏃 ${storeDisplayName(place)} · 도보 ${walkMin(place.dist)}분`);
+      lines.push(kakaoUrl(place));
+    }
+    return lines.join('\n');
+  }
+
+  lines.push(`[점심 후보 ${picks.length}개] 다수결로 골라줘 🙏`);
+  lines.push(`📍 ${state.location.label} · 도보 ${state.walk}분`);
+  picks.forEach((m, i) => {
+    const place = topPlaceOf(m);
+    if (place) {
+      lines.push(`${i + 1}. ${m.name} (${BUDGET_LABEL[m.budget] || ''}) — ${storeDisplayName(place)}, 도보 ${walkMin(place.dist)}분`);
+      lines.push(`   ${kakaoUrl(place)}`);
+    } else {
+      lines.push(`${i + 1}. ${m.name} (${BUDGET_LABEL[m.budget] || ''})`);
+    }
+  });
+  return lines.join('\n');
+}
+async function copyText(text) {
+  if (!text) { toast('복사할 내용이 없어요'); return false; }
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch (e) {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      return ok;
+    } catch (e2) { return false; }
+  }
+}
+
+/* ── 1/N 정산기 ────────────────────────────── */
+function calcDutch() {
+  const total = Math.max(0, Math.round(Number($('#dutchTotal').value) || 0));
+  const people = Math.max(1, Math.floor(Number($('#dutchPeople').value) || 1));
+  const support = Math.max(0, Math.round(Number($('#dutchSupport').value) || 0));
+  const covered = Math.min(total, support * people);
+  const remain = Math.max(0, total - covered);
+  const per = Math.ceil(remain / people / 10) * 10;
+  const leftover = Math.max(0, per * people - remain);
+
+  const rows = [];
+  rows.push(`<div class="calc-line"><span>총 금액</span><strong>${won(total)}</strong></div>`);
+  if (support > 0) {
+    rows.push(`<div class="calc-line"><span>식권 지원 차감</span><strong>${won(support)} × ${people}명 = ${won(covered)}</strong></div>`);
+    rows.push(`<div class="calc-line"><span>남은 금액</span><strong>${won(remain)}</strong></div>`);
+  }
+  rows.push(`<div class="calc-per"><span>1인당</span><strong>${won(per)}</strong></div>`);
+  rows.push(`<p class="calc-note">${support > 0
+    ? `식권 지원금을 빼고 계산했어요.`
+    : `식권 지원금이 있으면 위 칸에 넣어 보세요.`}${leftover > 0 ? ` 10원 단위로 올려서 남는 ${won(leftover)}은 총무 커피값 😄` : ''}</p>`);
+  $('#dutchResult').innerHTML = rows.join('');
+
+  const msgLines = [`[점심 정산] 총 ${won(total)} / ${people}명`, `1인당 ${won(per)}`];
+  if (support > 0) msgLines.push(`식권 지원 ${won(support)}×${people}명 반영`);
+  $('#dutchMsg').textContent = msgLines.join('\n');
+}
+
+/* ── 메뉴 관리 ─────────────────────────────── */
+function menuMetaText(menu) {
+  const tags = (menu.tags || []).map(t => TAG_LABEL[t] || t).join(' · ');
+  return [menu.cat || (menu.custom ? '내 메뉴' : ''), tags, BUDGET_LABEL[menu.budget] || '']
+    .filter(Boolean).join(' / ');
+}
+function renderManage() {
+  $('#customCount').textContent = state.customMenus.length;
+  $('#customList').innerHTML = state.customMenus.length
+    ? state.customMenus.map(m => `
+        <li>
+          <span class="mi-main">${esc(m.name)} <span class="mi-meta">${esc(menuMetaText(m))}</span></span>
+          <button type="button" class="mi-btn" data-del-custom="${esc(m.name)}">삭제</button>
+        </li>`).join('')
+    : '<li><span class="mi-meta">아직 추가한 메뉴가 없어요.</span></li>';
+
+  const visibleBase = BASE_MENUS.filter(m => !state.hiddenMenus.includes(m.name));
+  $('#baseCount').textContent = visibleBase.length;
+  $('#baseList').innerHTML = visibleBase.map(m => `
+    <li>
+      <span class="mi-main">${esc(m.emoji)} ${esc(m.name)} <span class="mi-meta">${esc(menuMetaText(m))}</span></span>
+      <button type="button" class="mi-btn" data-hide-base="${esc(m.name)}">숨기기</button>
+    </li>`).join('');
+
+  const hidden = state.hiddenMenus;
+  $('#hiddenBox').hidden = hidden.length === 0;
+  $('#hiddenList').innerHTML = hidden.map(name => `
+    <li><span class="mi-main">${esc(name)}</span>
+    <button type="button" class="mi-btn" data-restore-base="${esc(name)}">되돌리기</button></li>`).join('');
+
+  $('#recentList').innerHTML = state.recent.length
+    ? state.recent.slice(0, 12).map(r => {
+        const d = new Date(r.at);
+        const time = `${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+        return `<li><span>${esc(r.name)}</span><time datetime="${esc(d.toISOString())}">${esc(time)}</time></li>`;
+      }).join('')
+    : '<li><span class="mi-meta">기록이 없어요.</span></li>';
+
+  updatePoolCount();
+}
+function addCustomMenu() {
+  const name = $('#newMenuName').value.trim();
+  if (!name) { statusEl('#addMenuStatus', '메뉴 이름을 적어 주세요.', 'err'); return; }
+  if (allMenus().some(m => m.name === name)) {
+    statusEl('#addMenuStatus', '이미 같은 이름의 메뉴가 있어요.', 'err');
+    return;
+  }
+  const tags = $$('#newMenuTags input:checked').map(input => input.value);
+  const budget = $('#newMenuBudget').value;
+  const keywords = $('#newMenuKeywords').value.split(',').map(s => s.trim()).filter(Boolean);
+  const menu = {
+    name,
+    emoji: '🍽️',
+    cat: '내 메뉴',
+    tags: tags,
+    budget,
+    price: '내 메뉴',
+    match: [name].concat(keywords),
+    custom: true,
+  };
+  state.customMenus.push(menu);
+  lsSet(LS.custom, state.customMenus);
+  $('#newMenuName').value = '';
+  $('#newMenuKeywords').value = '';
+  $$('#newMenuTags input').forEach(i => { i.checked = false; });
+  statusEl('#addMenuStatus', `‘${name}’을(를) 추가했어요.`, 'ok');
+  renderManage();
+}
+
+/* ── 위치 ─────────────────────────────────── */
+const QUICK_REGIONS = [
+  { label: '서울 강남구', lat: 37.4979, lon: 127.0276 },
+  { label: '서울 강남구 역삼동', lat: 37.5006, lon: 127.0364 },
+  { label: '서울 강남구 삼성동', lat: 37.5088, lon: 127.0631 },
+  { label: '서울 종로구 광화문', lat: 37.5716, lon: 126.9768 },
+  { label: '서울 영등포구 여의도', lat: 37.5219, lon: 126.9245 },
+  { label: '경기 성남시 판교', lat: 37.3948, lon: 127.1112 },
+];
+function updateHeader() {
+  $('#locLabel').textContent = state.location.label;
+  $('#walkLabel').textContent = `도보 ${state.walk}분`;
+  $('#dlgLocLabel').textContent = state.location.label;
+  $('#dlgLocCoord').textContent = `${state.location.lat.toFixed(4)}, ${state.location.lon.toFixed(4)}`;
+}
+function renderWalkChips() {
+  $('#walkChips').innerHTML = WALK_OPTIONS.map(min => {
+    const meters = min * METERS_PER_MIN;
+    return `<button type="button" class="chip" data-walk="${min}" aria-pressed="${state.walk === min}">${min}분 · ${meters}m</button>`;
+  }).join('');
+}
+function setWalk(min) {
+  state.walk = min;
+  state.radius = min * METERS_PER_MIN;
+  state.storesStatus = 'idle';
+  state.storeKey = '';
+  saveSettings();
+  updateHeader();
+  renderWalkChips();
+  renderResultIfAny();
+  statusEl('#locStatus', `도보 ${min}분(${state.radius}m)으로 설정했어요.`, 'ok');
+}
+function setLocation(loc, options = {}) {
+  state.location = { label: loc.label, lat: loc.lat, lon: loc.lon, source: loc.source || 'search' };
+  state.storesStatus = 'idle';
+  state.storeKey = '';
+  state.loadedCount = 0;
+  placeCache.clear();
+  saveSettings();
+  updateHeader();
+  if (options.close !== false) closeDialog($('#locDialog'));
+  renderResultIfAny();
+  toast(`${loc.label} 기준으로 찾을게요`);
+  if (state.picks.length || state.cafeOpen) ensureStores();
+}
+function saveSettings() {
+  lsSet(LS.settings, {
+    walk: state.walk,
+    skipRecent: state.skipRecent,
+    location: state.location.source === 'default' ? null : state.location,
+  });
+}
+function renderResultIfAny() {
+  if (state.picks.length) renderResult();
+}
+
+/* 지역 검색 (OpenStreetMap Nominatim) */
+function regionLabelOf(item) {
+  const a = item.address || {};
+  const city = String(a.city || a.province || a.state || '').replace('특별시', '').replace('광역시', '').trim();
+  const district = a.borough || a.city_district || a.county || a.gu || '';
+  const dong = a.suburb || a.quarter || a.neighbourhood || a.village || a.town || '';
+  const label = [city, district, dong].filter(Boolean).join(' ').trim();
+  return label || (item.name || String(item.display_name || '').split(',')[0]).trim();
+}
+async function searchRegion() {
+  const q = $('#regionInput').value.trim();
+  const list = $('#regionResults');
+  if (!q) { list.innerHTML = '<li class="search-empty">지역 이름을 입력해 주세요.</li>'; return; }
+  list.innerHTML = '<li class="search-empty">검색 중…</li>';
+  try {
+    const url = 'https://nominatim.openstreetmap.org/search?format=json&limit=6&accept-language=ko' +
+      '&countrycodes=kr&addressdetails=1&q=' + encodeURIComponent(q);
+    const res = await fetch(url, { headers: { Accept: 'application/json' } });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const data = await res.json();
+    state.regionResults = Array.isArray(data) ? data : [];
+    if (!state.regionResults.length) {
+      list.innerHTML = '<li class="search-empty">검색 결과가 없어요. 다른 이름으로 찾아보세요.</li>';
+      return;
+    }
+    list.innerHTML = state.regionResults.map((item, i) => `
+      <li><button type="button" class="search-item" data-region="${i}">
+        <strong>${esc(regionLabelOf(item))}</strong>
+        <span>${esc(item.display_name || '')}</span>
+      </button></li>`).join('');
+  } catch (err) {
+    console.error(err);
+    list.innerHTML = '<li class="search-empty">검색을 못 했어요. 아래 빠른 지역을 눌러 보세요.</li>';
+  }
+}
+async function reverseLabel(lat, lon) {
+  try {
+    const url = `https://nominatim.openstreetmap.org/reverse?format=json&accept-language=ko&zoom=16&lat=${lat}&lon=${lon}`;
+    const res = await fetch(url, { headers: { Accept: 'application/json' } });
+    const data = await res.json();
+    return regionLabelOf(data) || '';
+  } catch (e) { return ''; }
+}
+function requestGPS() {
+  if (!('geolocation' in navigator)) {
+    statusEl('#locStatus', '이 브라우저는 위치 기능을 지원하지 않아요. 아래에서 지역을 검색해 주세요.', 'err');
+    return;
+  }
+  statusEl('#locStatus', '현재 위치 확인 중…');
+  $('#gpsBtn').disabled = true;
+  navigator.geolocation.getCurrentPosition(async (pos) => {
+    const lat = pos.coords.latitude;
+    const lon = pos.coords.longitude;
+    let label = await reverseLabel(lat, lon);
+    if (!label) label = '현재 위치';
+    $('#gpsBtn').disabled = false;
+    setLocation({ label, lat, lon, source: 'gps' });
+    statusEl('#locStatus', '현재 위치로 설정했어요.', 'ok');
+  }, (err) => {
+    console.warn('geolocation 실패:', err && err.code);
+    $('#gpsBtn').disabled = false;
+    statusEl('#locStatus', '위치를 못 찾았어요. 아래에서 지역 이름으로 검색해 주세요.', 'err');
+  }, { enableHighAccuracy: false, timeout: 8000, maximumAge: 300000 });
+}
+
+/* ── 다이얼로그 ────────────────────────────── */
+function openDialog(dialog) {
+  if (!dialog || dialog.open) return;
+  if (typeof dialog.showModal === 'function') dialog.showModal();
+  else dialog.setAttribute('open', '');
+}
+function closeDialog(dialog) {
+  if (!dialog || !dialog.open) return;
+  if (typeof dialog.close === 'function') dialog.close();
+  else dialog.removeAttribute('open');
+}
+
+/* ── 이벤트 연결 ───────────────────────────── */
+function bindEvents() {
+  // 칩 선택
+  $('#situationChips').addEventListener('click', (e) => {
+    const chip = e.target.closest('.chip');
+    if (!chip) return;
+    state.situation = chip.dataset.key;
+    renderChips();
+    updatePoolCount();
+  });
+  $('#budgetChips').addEventListener('click', (e) => {
+    const chip = e.target.closest('.chip');
+    if (!chip) return;
+    state.budget = chip.dataset.key;
+    renderChips();
+    updatePoolCount();
+  });
+
+  // 최근 메뉴 빼기
+  $('#skipRecent').addEventListener('change', (e) => {
+    state.skipRecent = e.target.checked;
+    saveSettings();
+    updatePoolCount();
+  });
+
+  // 뽑기
+  $('#pickOne').addEventListener('click', () => draw(1));
+  $('#pickThree').addEventListener('click', () => draw(3));
+
+  // 결과 카드 액션
+  $('#result').addEventListener('click', async (e) => {
+    const btn = e.target.closest('[data-act]');
+    if (!btn) return;
+    const act = btn.dataset.act;
+
+    if (act === 'veto') { vetoAndRedraw(); return; }
+    if (act === 'reset-veto') {
+      state.vetoed.clear();
+      updatePoolCount();
+      if (state.picks.length) renderResult(); else renderIntro();
+      toast('제외한 메뉴를 되돌렸어요');
+      return;
+    }
+    if (act === 'reset-filters') {
+      state.situation = 'all'; state.budget = 'all'; state.vetoed.clear();
+      renderChips(); updatePoolCount(); renderIntro(); return;
+    }
+    if (act === 'cafe') {
+      if (state.cafeOpen) { closeCafes(); } else { renderCafes(); ensureStores(); }
+      return;
+    }
+    if (act === 'retry-stores') {
+      state.storeKey = ''; state.storesStatus = 'idle';
+      ensureStores(); return;
+    }
+    if (act === 'share') {
+      const ok = await copyText(buildShareText());
+      toast(ok ? '단톡방에 붙여넣을 문구를 복사했어요' : '복사가 안 됐어요. 화면에서 직접 확인해 주세요');
+      return;
+    }
+    if (act === 'choose') {
+      const idx = Number(btn.dataset.index || 0);
+      const menu = state.picks[idx];
+      if (!menu) return;
+      recordEaten(menu);
+      btn.classList.add('done');
+      btn.textContent = '✔ 이걸로 결정됨';
+      btn.disabled = true;
+      toast(`‘${menu.name}’ 오늘 메뉴로 기록했어요`);
+      renderManage();
+      return;
+    }
+  });
+
+  // 카페 패널
+  $('#cafePanel').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-cafe]');
+    if (!btn) return;
+    if (btn.dataset.cafe === 'close') closeCafes();
+    if (btn.dataset.cafe === 'retry') { state.storeKey = ''; state.storesStatus = 'idle'; ensureStores(); renderCafes(); }
+  });
+
+  // 위치 다이얼로그
+  $('#locBtn').addEventListener('click', () => {
+    statusEl('#locStatus', '위치 권한 팝업은 아래 버튼을 눌렀을 때만 떠요.');
+    $('#regionResults').innerHTML = '';
+    renderWalkChips();
+    openDialog($('#locDialog'));
+  });
+  $('#gpsBtn').addEventListener('click', requestGPS);
+  $('#walkChips').addEventListener('click', (e) => {
+    const chip = e.target.closest('[data-walk]');
+    if (!chip) return;
+    setWalk(Number(chip.dataset.walk));
+  });
+  $('#regionSearchBtn').addEventListener('click', searchRegion);
+  $('#regionInput').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); searchRegion(); }
+  });
+  $('#regionResults').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-region]');
+    if (!btn) return;
+    const item = state.regionResults[Number(btn.dataset.region)];
+    if (!item) return;
+    setLocation({ label: regionLabelOf(item), lat: parseFloat(item.lat), lon: parseFloat(item.lon), source: 'search' });
+  });
+  $('#quickRegions').innerHTML = QUICK_REGIONS.map((r, i) =>
+    `<button type="button" class="quick-region" data-quick="${i}">${esc(r.label)}</button>`).join('');
+  $('#quickRegions').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-quick]');
+    if (!btn) return;
+    const r = QUICK_REGIONS[Number(btn.dataset.quick)];
+    if (r) setLocation({ ...r, source: 'quick' });
+  });
+
+  // 메뉴 관리
+  const openManage = () => { renderManage(); openDialog($('#manageDialog')); };
+  $('#manageBtn').addEventListener('click', openManage);
+  $('#manageBtn2').addEventListener('click', openManage);
+  $('#addMenuBtn').addEventListener('click', addCustomMenu);
+  $('#newMenuName').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addCustomMenu(); } });
+
+  $('#customList').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-del-custom]');
+    if (!btn) return;
+    const name = btn.dataset.delCustom;
+    state.customMenus = state.customMenus.filter(m => m.name !== name);
+    lsSet(LS.custom, state.customMenus);
+    renderManage();
+  });
+  $('#baseList').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-hide-base]');
+    if (!btn) return;
+    const name = btn.dataset.hideBase;
+    if (!state.hiddenMenus.includes(name)) state.hiddenMenus.push(name);
+    lsSet(LS.hidden, state.hiddenMenus);
+    renderManage();
+  });
+  $('#hiddenList').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-restore-base]');
+    if (!btn) return;
+    state.hiddenMenus = state.hiddenMenus.filter(n => n !== btn.dataset.restoreBase);
+    lsSet(LS.hidden, state.hiddenMenus);
+    renderManage();
+  });
+  $('#clearRecent').addEventListener('click', () => {
+    state.recent = [];
+    lsSet(LS.recent, state.recent);
+    renderManage();
+    toast('최근 기록을 지웠어요');
+  });
+
+  // 정산기
+  $('#dutchBtn').addEventListener('click', () => {
+    calcDutch();
+    openDialog($('#dutchDialog'));
+  });
+  ['dutchTotal', 'dutchPeople', 'dutchSupport'].forEach(id => {
+    $('#' + id).addEventListener('input', calcDutch);
+    $('#' + id).addEventListener('change', calcDutch);
+  });
+  $('#dutchCopy').addEventListener('click', async () => {
+    const ok = await copyText($('#dutchMsg').textContent);
+    const btn = $('#dutchCopy');
+    btn.textContent = ok ? '복사됨 ✓' : '복사 실패';
+    setTimeout(() => { btn.textContent = '복사'; }, 1600);
+  });
+
+  // 다이얼로그 밖 클릭 닫기
+  $$('dialog.modal').forEach(dialog => {
+    dialog.addEventListener('click', (e) => {
+      const rect = dialog.getBoundingClientRect();
+      const inside = e.clientX >= rect.left && e.clientX <= rect.right &&
+        e.clientY >= rect.top && e.clientY <= rect.bottom;
+      if (!inside) dialog.close();
+    });
+  });
+}
+
+/* ── 시작 ─────────────────────────────────── */
+function boot() {
+  const settings = lsGet(LS.settings, {}) || {};
+  if (settings.location && isFinite(settings.location.lat) && isFinite(settings.location.lon)) {
+    state.location = { ...settings.location, source: settings.location.source || 'saved' };
+  }
+  if (WALK_OPTIONS.includes(Number(settings.walk))) state.walk = Number(settings.walk);
+  state.radius = state.walk * METERS_PER_MIN;
+  state.skipRecent = !!settings.skipRecent;
+
+  state.customMenus = (lsGet(LS.custom, []) || []).filter(m => m && m.name);
+  state.hiddenMenus = (lsGet(LS.hidden, []) || []).filter(n => typeof n === 'string');
+  state.recent = (lsGet(LS.recent, []) || []).filter(r => r && r.name && r.at);
+
+  $('#skipRecent').checked = state.skipRecent;
+  renderChips();
+  renderWalkChips();
+  updateHeader();
+  updatePoolCount();
+  renderIntro();
+  bindEvents();
+
+  // 첫 로드에는 위치 권한 팝업도, alert도 띄우지 않는다.
+  // 화면이 준비된 뒤 조용히 주변 식당만 미리 불러온다.
+  setTimeout(() => {
+    const conn = navigator.connection || {};
+    if (document.visibilityState === 'visible' && !conn.saveData && conn.effectiveType !== '2g') ensureStores();
+  }, 400);
+}
+
+document.addEventListener('DOMContentLoaded', boot);
