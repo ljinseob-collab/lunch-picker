@@ -7,7 +7,7 @@
 <meta name="description" content="상황과 예산만 고르면 메뉴와 내 주변 실제 식당을 바로 추천해 주는 직장인 점심 결정 사이트">
 <meta name="theme-color" content="#faf9f6">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%8D%BD%EF%B8%8F%3C/text%3E%3C/svg%3E">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=20261202b">
 </head>
 <body>
 
@@ -34,31 +34,54 @@
 <main class="wrap">
 
   <section class="panel filters" aria-label="추천 조건">
-    <div class="filter-row">
-      <span class="filter-label">상황</span>
-      <div class="chips" id="situationChips" role="group" aria-label="상황 선택"></div>
+    <div id="menuFilters" class="filter-set">
+      <div class="filter-row">
+        <span class="filter-label">상황</span>
+        <div class="chips" id="situationChips" role="group" aria-label="상황 선택"></div>
+      </div>
+      <div class="filter-row">
+        <span class="filter-label">예산</span>
+        <div class="chips" id="budgetChips" role="group" aria-label="식대 예산 선택"></div>
+      </div>
+      <div class="filter-foot">
+        <label class="switch" for="skipRecent">
+          <input type="checkbox" id="skipRecent">
+          <span class="switch-track" aria-hidden="true"></span>
+          <span class="switch-text">어제·최근 먹은 메뉴 빼기</span>
+        </label>
+        <span class="pool-count" id="poolCount"></span>
+      </div>
     </div>
-    <div class="filter-row">
-      <span class="filter-label">예산</span>
-      <div class="chips" id="budgetChips" role="group" aria-label="식대 예산 선택"></div>
-    </div>
-    <div class="filter-foot">
-      <label class="switch" for="skipRecent">
-        <input type="checkbox" id="skipRecent">
-        <span class="switch-track" aria-hidden="true"></span>
-        <span class="switch-text">어제·최근 먹은 메뉴 빼기</span>
-      </label>
-      <span class="pool-count" id="poolCount"></span>
+
+    <div id="storeFilters" class="filter-set" hidden>
+      <div class="filter-row">
+        <span class="filter-label">업종</span>
+        <div class="chips" id="sectorChips" role="group" aria-label="업종 선택"></div>
+      </div>
+      <div class="filter-foot">
+        <label class="switch" for="skipRecentStores">
+          <input type="checkbox" id="skipRecentStores">
+          <span class="switch-track" aria-hidden="true"></span>
+          <span class="switch-text">최근 뽑힌 식당 빼기</span>
+        </label>
+        <span class="pool-count" id="storePoolCount"></span>
+      </div>
     </div>
   </section>
 
-  <section class="actions" aria-label="추천 받기">
-    <button type="button" class="btn primary" id="pickOne">
-      <span class="btn-emoji" aria-hidden="true">🎲</span> 1개 바로 뽑기
-    </button>
-    <button type="button" class="btn secondary" id="pickThree">
-      <span class="btn-emoji" aria-hidden="true">✨</span> 3개 후보 뽑기
-    </button>
+  <section class="draw-area" aria-label="추천 받기">
+    <div class="mode-toggle" role="group" aria-label="뽑기 기준">
+      <button type="button" class="mode-btn" data-source="menu" aria-pressed="true">🍽️ 메뉴 기준</button>
+      <button type="button" class="mode-btn" data-source="store" aria-pressed="false">🏪 주변 식당 기준</button>
+    </div>
+    <div class="actions">
+      <button type="button" class="btn pick-btn" id="pickOne" aria-pressed="true">
+        <span class="btn-emoji" aria-hidden="true">🎲</span> 1개 바로 뽑기
+      </button>
+      <button type="button" class="btn pick-btn" id="pickThree" aria-pressed="false">
+        <span class="btn-emoji" aria-hidden="true">✨</span> 3개 후보 뽑기
+      </button>
+    </div>
   </section>
 
   <section id="result" class="result" aria-live="polite"></section>
@@ -234,6 +257,6 @@
 
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-<script src="app.js"></script>
+<script src="app.js?v=20261202b"></script>
 </body>
 </html>

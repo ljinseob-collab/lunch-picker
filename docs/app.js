@@ -32,6 +32,65 @@ const BUDGETS = [
 const BUDGET_LABEL = { u10: '~1만 원', m15: '1-1.5만 원', o15: '1.5만 원+' };
 const TAG_LABEL = { quick: '⏱️ 빨리·혼밥', light: '🥗 가볍게', soup: '🍲 국물·해장', team: '👥 팀 점심' };
 
+/* 주변 식당 기준: 업종 필터 */
+const SECTORS = [
+  { key: 'all',      label: '전체' },
+  { key: 'korean',   label: '한식' },
+  { key: 'japanese', label: '일식' },
+  { key: 'chinese',  label: '중식' },
+  { key: 'western',  label: '양식' },
+  { key: 'snack',    label: '분식·간이' },
+];
+const SECTOR_LABEL = { korean: '한식', japanese: '일식', chinese: '중식', western: '양식', snack: '분식·간이' };
+const SECTOR_EMOJI = { korean: '🍚', japanese: '🍣', chinese: '🥡', western: '🍝', snack: '🍙' };
+
+/* 상권정보 API에는 메뉴판이 없으므로 업종(중분류·소분류)으로 예상 메뉴만 안내한다. */
+const MENU_HINT = {
+  '한식|백반/한정식': '백반·찌개·정식류',
+  '한식|국/탕/찌개류': '찌개·탕·국밥류',
+  '한식|국수/칼국수': '칼국수·잔치국수·비빔국수류',
+  '한식|돼지고기 구이/찜': '제육·삼겹살·보쌈류',
+  '한식|소고기 구이/찜': '소고기 구이·갈비·찜류',
+  '한식|닭/오리고기 구이/찜': '닭갈비·오리·백숙류',
+  '한식|해산물 구이/찜': '생선구이·해물찜류',
+  '한식|횟집': '회·물회·해산물류',
+  '한식|곱창 전골/구이': '곱창·막창·전골류',
+  '한식|족발/보쌈': '족발·보쌈·냉채류',
+  '한식|전/부침개': '전·부침개류',
+  '한식|복 요리 전문': '복 요리·탕류',
+  '한식|기타 한식 음식점': '한식 정식·찌개류',
+  '일식|일식 회/초밥': '초밥·회·사시미류',
+  '일식|일식 카레/돈가스/덮밥': '돈가스·카레·덮밥류',
+  '일식|일식 면 요리': '라멘·우동·소바류',
+  '중식|중국집': '짜장·짬뽕·요리류',
+  '중식|마라탕/훠궈': '마라탕·훠궈류',
+  '서양식|경양식': '돈가스·함박·오므라이스류',
+  '서양식|파스타/스테이크': '파스타·스테이크·리조또류',
+  '서양식|기타 서양식 음식점': '양식 정식·스테이크류',
+  '기타 간이|김밥/만두/분식': '김밥·떡볶이·만두·라면류',
+  '기타 간이|빵/도넛': '빵·샌드위치·도넛류',
+  '기타 간이|피자': '피자·파스타류',
+  '기타 간이|치킨': '치킨·닭강정류',
+  '기타 간이|버거': '버거·세트류',
+  '기타 간이|토스트/샌드위치/샐러드': '토스트·샌드위치·샐러드류',
+  '기타 간이|떡/한과': '떡·한과·간식류',
+  '기타 간이|아이스크림/빙수': '디저트·빙수류',
+  '기타 간이|그 외 기타 간이 음식점': '분식·간이식',
+  '동남아시아|베트남식 전문': '쌀국수·반미·분짜류',
+  '동남아시아|기타 동남아식 전문': '동남아 음식류',
+  '구내식당·뷔페|구내식당': '구내식당 백반·일품류',
+  '구내식당·뷔페|뷔페': '뷔페·정식류',
+};
+const MENU_HINT_BY_MCLS = {
+  '한식': '한식 정식·찌개류',
+  '일식': '일식 정식류',
+  '중식': '중식 요리류',
+  '서양식': '양식 요리류',
+  '기타 간이': '분식·간이식',
+  '동남아시아': '동남아 음식류',
+  '구내식당·뷔페': '구내식당·뷔페식',
+};
+
 /* 기본 메뉴 풀: match는 상권정보 업종명(중분류/소분류/상호명)에 걸리는 키워드 */
 const BASE_MENUS = [
   { name: '김치찌개', emoji: '🥘', cat: '한식', tags: ['soup', 'team'], budget: 'u10', price: '약 8,500원', match: ['국/탕/찌개류', '찌개', '김치찌개'] },
@@ -86,6 +145,7 @@ const LS = {
   custom: 'lunch.v1.custom',
   hidden: 'lunch.v1.hidden',
   stores: 'lunch.v1.stores',
+  recentStores: 'lunch.v1.recentStores',
 };
 function lsGet(key, fallback) {
   try {
@@ -102,6 +162,8 @@ const state = {
   location: { ...DEFAULT_LOCATION },
   walk: 10,
   radius: 800,
+  source: 'menu',       // menu | store (뽑기 기준)
+  pickCount: 1,         // 1 | 3 (방금 고른 뽑기 수)
   situation: 'all',
   budget: 'all',
   skipRecent: false,
@@ -109,6 +171,12 @@ const state = {
   picks: [],
   mode: 'intro',
   drawNote: '',
+  sector: 'all',
+  skipRecentStores: false,
+  vetoedStores: new Set(),
+  storePicks: [],
+  storePending: 0,
+  recentStores: [],
   customMenus: [],
   hiddenMenus: [],
   recent: [],
@@ -210,10 +278,66 @@ function updatePoolCount() {
   $('#poolCount').textContent = `메뉴 후보 ${left}개` + (state.vetoed.size ? ` · 이번에 ${state.vetoed.size}개 제외` : '');
 }
 
+/* ── 화면: 업종 필터 (주변 식당 기준) ─────────── */
+function renderSectorChips() {
+  $('#sectorChips').innerHTML = SECTORS.map(s =>
+    `<button type="button" class="chip" data-sector="${s.key}" aria-pressed="${state.sector === s.key}">${esc(s.label)}</button>`
+  ).join('');
+}
+function updateStorePoolCount() {
+  const el = $('#storePoolCount');
+  if (!el) return;
+  if (state.storesStatus === 'loading') {
+    el.textContent = '주변 식당 불러오는 중…' + (state.loadedCount ? ` ${state.loadedCount.toLocaleString('ko-KR')}곳 확인` : '');
+    return;
+  }
+  if (state.storesStatus === 'error') { el.textContent = '주변 식당을 못 불러왔어요'; return; }
+  if (state.storesStatus !== 'ready') { el.textContent = '위치 확인 중…'; return; }
+  const base = storePool();
+  const left = base.filter(s => !state.vetoedStores.has(storeKeyOf(s))).length;
+  el.textContent = `주변 식당 ${left}곳` + (state.vetoedStores.size ? ` · 이번에 ${state.vetoedStores.size}곳 제외` : '');
+}
+function renderFilters() {
+  const isStore = state.source === 'store';
+  $('#menuFilters').hidden = isStore;
+  $('#storeFilters').hidden = !isStore;
+  if (isStore) { renderSectorChips(); updateStorePoolCount(); }
+  else { updatePoolCount(); }
+}
+function syncModeButtons() {
+  $$('.mode-btn').forEach(btn => {
+    btn.setAttribute('aria-pressed', String(btn.dataset.source === state.source));
+  });
+  syncPickButtons();
+}
+function syncPickButtons() {
+  const unit = state.source === 'store' ? '곳' : '개';
+  $('#pickOne').innerHTML = `<span class="btn-emoji" aria-hidden="true">🎲</span> 1${unit} 바로 뽑기`;
+  $('#pickThree').innerHTML = `<span class="btn-emoji" aria-hidden="true">✨</span> 3${unit} 후보 뽑기`;
+  $('#pickOne').setAttribute('aria-pressed', String(state.pickCount === 1));
+  $('#pickThree').setAttribute('aria-pressed', String(state.pickCount === 3));
+}
+function setSource(src) {
+  if (state.source === src) return;
+  state.source = src;
+  state.picks = [];
+  state.storePicks = [];
+  state.storePending = 0;
+  state.mode = 'intro';
+  state.drawNote = '';
+  closeCafes();
+  syncModeButtons();
+  renderFilters();
+  renderIntro();
+  if (src === 'store') ensureStores();
+}
+
 /* ── 화면: 결과 ─────────────────────────────── */
 function renderIntro() {
   state.mode = 'intro';
   state.picks = [];
+  state.storePicks = [];
+  if (state.source === 'store') { renderStoreIntro(); return; }
   $('#result').innerHTML = `
     <div class="empty-card">
       <div class="empty-emoji">🍽️</div>
@@ -306,6 +430,7 @@ function placeRowHtml(store) {
 }
 
 function renderResult() {
+  if (state.source === 'store') { renderStoreResult(); return; }
   if (!state.picks.length) { renderIntro(); return; }
   const cards = state.picks.map((m, i) => menuCardHtml(m, i)).join('');
   const vetoCount = state.vetoed.size;
@@ -344,8 +469,129 @@ function renderEmptyPool(reason) {
     </div>`;
 }
 
+/* ── 화면: 주변 식당 결과 ───────────────────── */
+function storeSectorOf(store) {
+  const m = store.mcls || '';
+  if (m.includes('한식')) return 'korean';
+  if (m.includes('일식')) return 'japanese';
+  if (m.includes('중식')) return 'chinese';
+  if (m.includes('서양식') || m.includes('양식')) return 'western';
+  if (m.includes('간이') || m.includes('분식')) return 'snack';
+  return '';
+}
+function storeHintOf(store) {
+  const key = (store.mcls || '') + '|' + (store.sub || '');
+  return MENU_HINT[key] || MENU_HINT_BY_MCLS[store.mcls] || '업종 대표 메뉴';
+}
+function storeKeyOf(store) {
+  return store.id || storeDisplayName(store).replace(/\s+/g, '');
+}
+/* 같은 상호가 층·호만 다르게 중복 등록된 경우 가장 가까운 한 곳만 쓴다. */
+function uniqueFoodStores() {
+  const map = new Map();
+  for (const store of state.foodStores) {
+    const key = storeDisplayName(store).replace(/\s+/g, '');
+    const prev = map.get(key);
+    if (!prev || store.dist < prev.dist) map.set(key, store);
+  }
+  return Array.from(map.values());
+}
+function storePool() {
+  let list = uniqueFoodStores();
+  if (state.sector !== 'all') list = list.filter(s => storeSectorOf(s) === state.sector);
+  return list;
+}
+function renderStoreIntro() {
+  const status = state.storesStatus;
+  if (status === 'loading') {
+    $('#result').innerHTML = `
+      <div class="empty-card">
+        <div class="empty-emoji">🏪</div>
+        <h2>주변 식당 불러오는 중…</h2>
+        <p>${state.loadedCount ? state.loadedCount.toLocaleString('ko-KR') + '곳 확인했어요' : '잠시만 기다려 주세요'}</p>
+      </div>`;
+    return;
+  }
+  if (status === 'error') {
+    $('#result').innerHTML = `
+      <div class="empty-card">
+        <div class="empty-emoji">😵</div>
+        <h2>주변 식당을 못 불러왔어요</h2>
+        <p>잠시 뒤 다시 시도하거나 도보 시간을 넓혀 보세요.</p>
+        <button type="button" class="btn small" data-act="retry-stores">다시 시도</button>
+      </div>`;
+    return;
+  }
+  $('#result').innerHTML = `
+    <div class="empty-card">
+      <div class="empty-emoji">🏪</div>
+      <h2>${esc(state.location.label)}, 여기서 뭐 먹지?</h2>
+      <p>도보 ${state.walk}분(${state.radius}m) 안 실제 음식점 중에서<br>업종·거리까지 같이 뽑아드려요.</p>
+      <ol class="steps">
+        <li><b>1</b>업종 고르기</li>
+        <li><b>2</b>뽑기</li>
+        <li><b>3</b>지도로 바로 가기</li>
+      </ol>
+    </div>`;
+}
+
+function storeCardHtml(store, index) {
+  const sector = storeSectorOf(store);
+  const emoji = SECTOR_EMOJI[sector] || '🏪';
+  const cat = [store.mcls, store.sub].filter(Boolean).join(' · ');
+  const hint = storeHintOf(store);
+  return `
+    <article class="store-card" data-store="${esc(storeKeyOf(store))}">
+      <div class="store-head">
+        <span class="store-emoji" aria-hidden="true">${emoji}</span>
+        <div>
+          <h2 class="store-name">${esc(storeDisplayName(store))}</h2>
+          <p class="store-cat">${esc(cat || '음식점')}</p>
+        </div>
+      </div>
+      <div class="store-line">
+        <span class="store-dist">${Math.round(store.dist)}m · 도보 ${walkMin(store.dist)}분</span>
+        ${sector ? `<span class="store-sect">${esc(SECTOR_LABEL[sector])}</span>` : ''}
+      </div>
+      <p class="store-hint"><b>예상 메뉴</b> ${esc(hint)} 추정 <span>· 공공데이터 업종 기준이라 실제 메뉴와 다를 수 있어요</span></p>
+      ${store.addr ? `<p class="store-addr">📍 ${esc(store.addr)}</p>` : ''}
+      <div class="store-links">
+        <a class="map-link kakao" href="${kakaoUrl(store)}" target="_blank" rel="noopener noreferrer">카카오맵</a>
+        <a class="map-link naver" href="${naverUrl(store)}" target="_blank" rel="noopener noreferrer">네이버지도</a>
+      </div>
+      <button type="button" class="card-choose" data-act="record-store" data-index="${index}">✓ 오늘 간 식당으로 기록</button>
+    </article>`;
+}
+
+function renderStoreResult() {
+  if (!state.storePicks.length) { renderStoreIntro(); return; }
+  const cards = state.storePicks.map((s, i) => storeCardHtml(s, i)).join('');
+  const head = `
+    <div class="result-head">
+      <h2 class="result-title">${state.mode === 'one' ? '오늘의 점심 식당' : '주변 식당 후보 ' + state.storePicks.length + '곳'}</h2>
+      <span class="result-note">${esc(state.location.label)} · 도보 ${state.walk}분 · 업종 기준 추정</span>
+    </div>`;
+  const vetoCount = state.vetoedStores.size;
+  const actions = `
+    <div class="result-actions">
+      <button type="button" class="chip-btn" data-act="veto-store">🚫 이 식당 빼고 다시</button>
+      <button type="button" class="chip-btn" data-act="share">📋 단톡방 공유 복사</button>
+      <button type="button" class="chip-btn" data-act="cafe">☕ 식후 카페 찾기</button>
+      ${vetoCount ? `<span class="veto-note">이번에 뺀 식당 ${vetoCount}곳 · <button type="button" data-act="reset-store-veto">초기화</button></span>` : ''}
+    </div>`;
+
+  if (state.mode === 'one') {
+    $('#result').innerHTML = `<div class="single-wrap">${head}<div class="cards one">${cards}</div>${actions}</div>`;
+  } else {
+    $('#result').innerHTML = `${head}<div class="cards three">${cards}</div>${actions}`;
+  }
+  updateStorePoolCount();
+}
+
 /* ── 뽑기 ─────────────────────────────────── */
 function draw(count) {
+  state.pickCount = count;
+  syncPickButtons();
   const base = buildPool();
   if (!base.length) { renderEmptyPool('filters'); return; }
 
@@ -376,6 +622,76 @@ function vetoAndRedraw() {
   if (!state.picks.length) return;
   state.picks.forEach(m => state.vetoed.add(m.name));
   draw(state.mode === 'three' ? 3 : 1);
+}
+
+/* ── 뽑기: 주변 식당 ───────────────────────── */
+function recentStoreKeySet(days) {
+  const from = Date.now() - days * DAY_MS;
+  return new Set(state.recentStores.filter(r => r.at >= from).map(r => r.id));
+}
+function recordStorePicks(stores) {
+  const now = Date.now();
+  const keys = new Set(stores.map(storeKeyOf));
+  state.recentStores = stores.map(s => ({ id: storeKeyOf(s), name: storeDisplayName(s), at: now }))
+    .concat(state.recentStores.filter(r => !keys.has(r.id)))
+    .slice(0, 40);
+  lsSet(LS.recentStores, state.recentStores);
+}
+function renderEmptyStorePool(kind) {
+  const isVeto = kind === 'veto';
+  const isNone = kind === 'none';
+  state.storePicks = [];
+  state.mode = 'intro';
+  $('#result').innerHTML = `
+    <div class="empty-card">
+      <div class="empty-emoji">${isVeto ? '🙅' : '🏪'}</div>
+      <h2>${isVeto ? '뺀 식당이 너무 많아요' : isNone ? '반경 안에서 음식점을 찾지 못했어요' : '이 업종 식당이 반경 안에 없어요'}</h2>
+      <p>${isVeto ? '이번에 제외한 식당을 되돌리면 다시 뽑을 수 있어요.' : isNone ? '도보 시간을 늘리거나 위치를 바꿔 보세요.' : '업종을 전체로 바꾸거나 도보 시간을 늘려 보세요.'}</p>
+      ${isNone ? `<button type="button" class="btn small" data-act="retry-stores">다시 시도</button>` : `<button type="button" class="btn small" data-act="${isVeto ? 'reset-store-veto' : 'reset-sector'}">${isVeto ? '제외 초기화' : '업종 전체로'}</button>`}
+    </div>`;
+  updateStorePoolCount();
+}
+function drawStores(count) {
+  state.pickCount = count;
+  syncPickButtons();
+
+  if (state.storesStatus !== 'ready') {
+    state.storePending = count;
+    state.storePicks = [];
+    state.mode = 'intro';
+    renderStoreIntro();
+    if (state.storesStatus !== 'error') ensureStores();
+    return;
+  }
+  state.storePending = 0;
+
+  const base = storePool();
+  if (!base.length) { renderEmptyStorePool(state.foodStores.length ? 'sector' : 'none'); return; }
+
+  let list = base.filter(s => !state.vetoedStores.has(storeKeyOf(s)));
+  if (!list.length) { renderEmptyStorePool('veto'); return; }
+
+  let note = '';
+  if (state.skipRecentStores) {
+    const recent = recentStoreKeySet(RECENT_KEEP_DAYS);
+    const fresh = list.filter(s => !recent.has(storeKeyOf(s)));
+    if (fresh.length) list = fresh;
+    else note = '최근 뽑힌 식당까지 포함했어요';
+  }
+
+  const picked = shuffle(list.slice()).slice(0, Math.min(count, list.length));
+  if (picked.length < count) note = `조건에 맞는 식당이 ${picked.length}곳뿐이에요`;
+
+  state.storePicks = picked;
+  state.mode = count === 1 ? 'one' : 'three';
+  state.drawNote = note;
+  recordStorePicks(picked);
+  renderStoreResult();
+}
+function vetoStoresAndRedraw() {
+  if (!state.storePicks.length) return;
+  state.storePicks.forEach(s => state.vetoedStores.add(storeKeyOf(s)));
+  drawStores(state.mode === 'three' ? 3 : 1);
 }
 
 /* ── 주변 식당 API ─────────────────────────── */
@@ -497,7 +813,7 @@ function ensureStores() {
 
   state.storesStatus = 'loading';
 
-  if (state.picks.length) renderResult();
+  renderResultIfAny();
 
   // 오래 걸릴 때 안내 문구만 바꿔 준다(카드를 다시 그리지 않음).
   setTimeout(() => {
@@ -514,6 +830,7 @@ function ensureStores() {
     $$('.store-status[data-loading]').forEach(el => {
       el.textContent = `주변 식당 불러오는 중… ${count.toLocaleString('ko-KR')}곳 확인`;
     });
+    if (state.source === 'store') updateStorePoolCount();
   }).then((result) => {
     if (token !== storeToken) return;
     if (!result.partial) saveStoreCache(key, result.list);
@@ -524,7 +841,7 @@ function ensureStores() {
     state.storesStatus = 'error';
     state.storePartial = false;
     state.storeError = err && err.message;
-    if (state.picks.length) renderResult();
+    renderResultIfAny();
     if (state.cafeOpen) renderCafes();
   });
 }
@@ -537,7 +854,7 @@ function applyStores(list, partial) {
   state.storePartial = !!partial;
   state.loadedCount = list.length;
   placeCache.clear();
-  if (state.picks.length) renderResult();
+  renderResultIfAny();
   if (state.cafeOpen) renderCafes();
 }
 
@@ -664,6 +981,7 @@ function topPlaceOf(menu) {
   return res.items[0] || null;
 }
 function buildShareText() {
+  if (state.source === 'store') return buildStoreShareText();
   const picks = state.picks;
   if (!picks.length) return '';
   const lines = [];
@@ -689,6 +1007,29 @@ function buildShareText() {
     } else {
       lines.push(`${i + 1}. ${m.name} (${BUDGET_LABEL[m.budget] || ''})`);
     }
+  });
+  return lines.join('\n');
+}
+function buildStoreShareText() {
+  const picks = state.storePicks;
+  if (!picks.length) return '';
+  const lines = [];
+  if (picks.length === 1) {
+    const s = picks[0];
+    lines.push(`[오늘 점심] 🏪 ${storeDisplayName(s)}`);
+    lines.push(`📍 ${state.location.label} · 도보 ${state.walk}분`);
+    lines.push(`🏃 ${[s.mcls, s.sub].filter(Boolean).join(' · ')} · ${Math.round(s.dist)}m(도보 ${walkMin(s.dist)}분)`);
+    lines.push(`🍽️ ${storeHintOf(s)} 추정`);
+    lines.push(kakaoUrl(s));
+    return lines.join('\n');
+  }
+
+  lines.push(`[점심 후보 ${picks.length}곳] 다수결로 골라줘 🙏`);
+  lines.push(`📍 ${state.location.label} · 도보 ${state.walk}분`);
+  picks.forEach((s, i) => {
+    const cat = [s.mcls, s.sub].filter(Boolean).join(' · ');
+    lines.push(`${i + 1}. ${storeDisplayName(s)} — ${cat}, ${Math.round(s.dist)}m(도보 ${walkMin(s.dist)}분)`);
+    lines.push(`   ${kakaoUrl(s)}`);
   });
   return lines.join('\n');
 }
@@ -835,10 +1176,13 @@ function setWalk(min) {
   state.radius = min * METERS_PER_MIN;
   state.storesStatus = 'idle';
   state.storeKey = '';
+  state.storePicks = [];
+  state.storePending = 0;
   saveSettings();
   updateHeader();
   renderWalkChips();
   renderResultIfAny();
+  if (state.source === 'store') ensureStores();
   statusEl('#locStatus', `도보 ${min}분(${state.radius}m)으로 설정했어요.`, 'ok');
 }
 function setLocation(loc, options = {}) {
@@ -850,9 +1194,12 @@ function setLocation(loc, options = {}) {
   saveSettings();
   updateHeader();
   if (options.close !== false) closeDialog($('#locDialog'));
+  state.storePicks = [];
+  state.storePending = 0;
+  state.vetoedStores.clear();
   renderResultIfAny();
   toast(`${loc.label} 기준으로 찾을게요`);
-  if (state.picks.length || state.cafeOpen) ensureStores();
+  if (state.picks.length || state.cafeOpen || state.source === 'store') ensureStores();
 }
 function saveSettings() {
   lsSet(LS.settings, {
@@ -862,6 +1209,11 @@ function saveSettings() {
   });
 }
 function renderResultIfAny() {
+  if (state.source === 'store') {
+    if (state.storePending && state.storesStatus === 'ready') { drawStores(state.storePending); return; }
+    renderStoreResult();
+    return;
+  }
   if (state.picks.length) renderResult();
 }
 
@@ -960,6 +1312,26 @@ function bindEvents() {
     updatePoolCount();
   });
 
+  // 뽑기 기준 전환 (메뉴 / 주변 식당)
+  $('.mode-toggle').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-source]');
+    if (!btn) return;
+    setSource(btn.dataset.source);
+  });
+
+  // 업종 필터
+  $('#sectorChips').addEventListener('click', (e) => {
+    const chip = e.target.closest('.chip');
+    if (!chip) return;
+    state.sector = chip.dataset.sector;
+    renderSectorChips();
+    updateStorePoolCount();
+  });
+  $('#skipRecentStores').addEventListener('change', (e) => {
+    state.skipRecentStores = e.target.checked;
+    updateStorePoolCount();
+  });
+
   // 최근 메뉴 빼기
   $('#skipRecent').addEventListener('change', (e) => {
     state.skipRecent = e.target.checked;
@@ -968,8 +1340,8 @@ function bindEvents() {
   });
 
   // 뽑기
-  $('#pickOne').addEventListener('click', () => draw(1));
-  $('#pickThree').addEventListener('click', () => draw(3));
+  $('#pickOne').addEventListener('click', () => (state.source === 'store' ? drawStores(1) : draw(1)));
+  $('#pickThree').addEventListener('click', () => (state.source === 'store' ? drawStores(3) : draw(3)));
 
   // 결과 카드 액션
   $('#result').addEventListener('click', async (e) => {
@@ -978,6 +1350,32 @@ function bindEvents() {
     const act = btn.dataset.act;
 
     if (act === 'veto') { vetoAndRedraw(); return; }
+    if (act === 'veto-store') { vetoStoresAndRedraw(); return; }
+    if (act === 'reset-store-veto') {
+      state.vetoedStores.clear();
+      updateStorePoolCount();
+      if (state.storePicks.length) renderStoreResult(); else renderStoreIntro();
+      toast('제외한 식당을 되돌렸어요');
+      return;
+    }
+    if (act === 'reset-sector') {
+      state.sector = 'all';
+      state.vetoedStores.clear();
+      renderSectorChips();
+      updateStorePoolCount();
+      renderStoreIntro();
+      return;
+    }
+    if (act === 'record-store') {
+      const idx = Number(btn.dataset.index || 0);
+      const store = state.storePicks[idx];
+      if (!store) return;
+      btn.classList.add('done');
+      btn.textContent = '✓ 오늘 간 식당으로 기록됨';
+      btn.disabled = true;
+      toast(`‘${storeDisplayName(store)}’ 오늘 간 식당으로 기록했어요`);
+      return;
+    }
     if (act === 'reset-veto') {
       state.vetoed.clear();
       updatePoolCount();
@@ -1135,12 +1533,15 @@ function boot() {
   state.customMenus = (lsGet(LS.custom, []) || []).filter(m => m && m.name);
   state.hiddenMenus = (lsGet(LS.hidden, []) || []).filter(n => typeof n === 'string');
   state.recent = (lsGet(LS.recent, []) || []).filter(r => r && r.name && r.at);
+  state.recentStores = (lsGet(LS.recentStores, []) || []).filter(r => r && r.id && r.at);
 
   $('#skipRecent').checked = state.skipRecent;
   renderChips();
   renderWalkChips();
   updateHeader();
   updatePoolCount();
+  syncModeButtons();
+  renderFilters();
   renderIntro();
   bindEvents();
 
