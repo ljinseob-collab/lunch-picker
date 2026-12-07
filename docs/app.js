@@ -1138,7 +1138,7 @@ function bindSikdaeEvents() {
     sikClearTimer = setTimeout(() => {
       btn.dataset.armed = '';
       btn.textContent = '전체 초기화';
-    }, 3200);
+    }, 5000);
   });
 }
 
