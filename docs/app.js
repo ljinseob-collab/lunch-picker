@@ -1082,6 +1082,7 @@ function pruneStorePicks() {
 }
 function afterRecordChange() {
   updateStorePoolCount();
+  renderRoomMoodChips();
   pruneStorePicks();
   const dlg = $('#sikdaeDialog');
   if (dlg && dlg.open) { renderSikdaeSummary(); renderRecordList(); }
