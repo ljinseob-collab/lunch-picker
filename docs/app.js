@@ -44,6 +44,35 @@ const SECTORS = [
 const SECTOR_LABEL = { korean: '한식', japanese: '일식', chinese: '중식', western: '양식', snack: '분식·간이' };
 const SECTOR_EMOJI = { korean: '🍚', japanese: '🍣', chinese: '🥡', western: '🍝', snack: '🍙' };
 
+/* 주변 식당 기준: 시간대 */
+const TIME_MODES = [
+  { key: 'lunch',  label: '🌞 점심', sub: '점심에 가기 좋은 곳만' },
+  { key: 'dinner', label: '🌙 저녁', sub: '저녁·회식까지' },
+  { key: 'all',    label: '전체',   sub: '시간대 무관' },
+];
+const TIME_LABEL = { lunch: '🌞 점심', dinner: '🌙 저녁', all: '전체' };
+/* 상권정보 소분류·상호로 저녁 위주 업종을 판별한다(메뉴판이 없어 업종 기준). */
+const DINNER_SUB_WORDS = ['구이', '곱창', '막창', '양구이', '횟집', '생선회', '장어', '주점', '호프', '생맥주', '요리주점', '포장마차', '이자카야', '바(BAR)', '와인바', '칵테일'];
+const DINNER_NAME_WORDS = ['호프', '포차', '이자카야', '와인바', '칵테일', '주점', '막창', '곱창', '양꼬치', '삼겹살', '갈매기살', '회센터'];
+/* 점심 친화 업종은 저녁 업종 키워드보다 먼저 점심 포함으로 본다. */
+const LUNCH_SUB_WORDS = ['국밥', '백반', '한정식', '찌개', '분식', '돈가스', '돈까스', '라멘', '초밥', '버거', '김밥', '국수', '냉면', '덮밥', '카레'];
+const LUNCH_MCLS_WORDS = ['중식', '기타 간이', '구내식당', '뷔페', '동남아시아'];
+
+/* 룸·분위기는 공공데이터에 없어 직접 기록한 값만 쓴다. */
+const MOODS = [
+  { key: 'quiet',  label: '🤫 조용' },
+  { key: 'lively', label: '🗣️ 시끌벅적' },
+];
+const MOOD_LABEL = { all: '분위기 전체', quiet: '🤫 조용', lively: '🗣️ 시끌벅적' };
+const RECORD_TAG = {
+  fav: '⭐ 단골',
+  room: '🚪 룸',
+  quiet: '🤫 조용',
+  lively: '🗣️ 시끌벅적',
+  lunchAlso: '🌞 점심도',
+  dinnerOnly: '🌙 저녁만',
+};
+
 /* 상권정보 API에는 메뉴판이 없으므로 업종(중분류·소분류)으로 예상 메뉴만 안내한다. */
 const MENU_HINT = {
   '한식|백반/한정식': '백반·찌개·정식류',
@@ -147,6 +176,9 @@ const LS = {
   stores: 'lunch.v1.stores',
   recentStores: 'lunch.v1.recentStores',
   sikdae: 'lunch.v1.sikdae',
+  favorites: 'lunch.v1.favorites',
+  timeOverride: 'lunch.v1.timeOverride',
+  meta: 'lunch.v1.meta',
 };
 function lsGet(key, fallback) {
   try {
@@ -173,9 +205,15 @@ const state = {
   mode: 'intro',
   drawNote: '',
   sector: 'all',
+  time: 'lunch',        // lunch | dinner | all (시간대)
+  roomOnly: false,      // 🚪 룸 있음으로 기록한 식당만
+  mood: 'all',          // all | quiet | lively (직접 기록한 분위기)
   skipRecentStores: false,
   sikdaeOnly: false,    // 식권대장 가맹점만 뽑기
   sikdae: [],           // [{ name, at }] 등록한 식권대장 가맹점 이름
+  favorites: {},        // { [key]: { name, at } } ⭐ 단골
+  timeOverride: {},     // { [key]: 'lunchAlso' | 'dinnerOnly' } 시간대 예외
+  meta: {},             // { [key]: { name, room, mood, at } } 직접 기록한 룸·분위기
   vetoedStores: new Set(),
   storePicks: [],
   storePending: 0,
@@ -214,6 +252,25 @@ function shuffle(arr) {
     [arr[i], arr[j]] = [arr[j], arr[i]];
   }
   return arr;
+}
+/* 가중치 랜덤 비복원 추출: 한 번 뽑힌 항목은 다음 차례에서 빠진다. */
+function weightedPick(list, count, weightFn) {
+  const pool = list.map(item => ({ item, w: Math.max(0, Number(weightFn(item)) || 0) }));
+  const out = [];
+  const n = Math.min(count, pool.length);
+  for (let k = 0; k < n; k += 1) {
+    const total = pool.reduce((sum, x) => sum + x.w, 0);
+    if (total <= 0) break;
+    let r = Math.random() * total;
+    let idx = pool.length - 1;
+    for (let i = 0; i < pool.length; i += 1) {
+      r -= pool[i].w;
+      if (r <= 0) { idx = i; break; }
+    }
+    out.push(pool[idx].item);
+    pool.splice(idx, 1);
+  }
+  return out;
 }
 function walkMin(meters) { return Math.max(1, Math.round(meters / METERS_PER_MIN)); }
 function fmtDist(meters) {
@@ -288,6 +345,32 @@ function renderSectorChips() {
     `<button type="button" class="chip" data-sector="${s.key}" aria-pressed="${state.sector === s.key}">${esc(s.label)}</button>`
   ).join('');
 }
+function renderTimeChips() {
+  const el = $('#timeChips');
+  if (!el) return;
+  el.innerHTML = TIME_MODES.map(t =>
+    `<button type="button" class="chip" data-time="${t.key}" aria-pressed="${state.time === t.key}" title="${esc(t.sub)}">${esc(t.label)}</button>`
+  ).join('');
+}
+function renderRoomMoodChips() {
+  const el = $('#roomMoodChips');
+  if (!el) return;
+  const ready = state.storesStatus === 'ready';
+  const roomCount = ready
+    ? uniqueFoodStores().filter(s => storePassesTime(s) && (metaOf(s) || {}).room).length
+    : 0;
+  const out = [];
+  out.push(`<button type="button" class="chip" data-room="1" aria-pressed="${state.roomOnly}" title="🚪 룸 있음으로 직접 기록한 식당만">`
+    + `<span aria-hidden="true">🚪</span> 룸만`
+    + (ready ? ` <span class="chip-count${roomCount ? '' : ' zero'}">${roomCount}</span>` : '')
+    + '</button>');
+  out.push('<span class="chip-sep" aria-hidden="true"></span>');
+  out.push(`<button type="button" class="chip" data-mood="all" aria-pressed="${state.mood === 'all'}" aria-label="분위기 전체">전체</button>`);
+  MOODS.forEach(m => {
+    out.push(`<button type="button" class="chip" data-mood="${m.key}" aria-pressed="${state.mood === m.key}" title="${esc(m.label)}로 직접 기록한 식당만">${esc(m.label)}</button>`);
+  });
+  el.innerHTML = out.join('');
+}
 function updateStorePoolCount() {
   const el = $('#storePoolCount');
   if (!el) return;
@@ -297,22 +380,36 @@ function updateStorePoolCount() {
   }
   if (state.storesStatus === 'error') { el.textContent = '주변 식당을 못 불러왔어요'; return; }
   if (state.storesStatus !== 'ready') { el.textContent = '위치 확인 중…'; return; }
+
   const base = storePool();
   const left = base.filter(s => !state.vetoedStores.has(storeKeyOf(s))).length;
+  const stats = storeTimeStats();
+  const parts = [];
   if (state.sikdaeOnly) {
     const manual = state.sector === 'all' ? sikdaeManualStores().length : 0;
-    el.textContent = `🎫 식권대장 ${left}곳 · 등록 ${state.sikdae.length}개`
-      + (manual ? ` · 직접 등록 ${manual}곳 포함` : '')
-      + (state.vetoedStores.size ? ` · 이번에 ${state.vetoedStores.size}곳 제외` : '');
-    return;
+    parts.push(`🎫 식권대장 ${left}곳 · 등록 ${state.sikdae.length}개`);
+    if (manual) parts.push(`직접 등록 ${manual}곳 포함`);
+  } else {
+    parts.push(`${TIME_LABEL[state.time]} 후보 ${left}곳`);
   }
-  el.textContent = `주변 식당 ${left}곳` + (state.vetoedStores.size ? ` · 이번에 ${state.vetoedStores.size}곳 제외` : '');
+  if (state.time === 'lunch' && stats.excluded) parts.push(`🌙 저녁 위주 ${stats.excluded}곳 제외`);
+  if (state.roomOnly) parts.push(`🚪 룸 ${stats.room}곳`);
+  if (state.mood !== 'all') parts.push(`${MOOD_LABEL[state.mood]} ${stats.mood}곳`);
+  if (stats.favs) parts.push(`⭐ 단골 ${stats.favs}곳`);
+  if (state.vetoedStores.size) parts.push(`이번에 ${state.vetoedStores.size}곳 제외`);
+  el.textContent = parts.join(' · ');
 }
 function renderFilters() {
   const isStore = state.source === 'store';
   $('#menuFilters').hidden = isStore;
   $('#storeFilters').hidden = !isStore;
-  if (isStore) { renderSectorChips(); updateSikdaeUI(); updateStorePoolCount(); }
+  if (isStore) {
+    renderTimeChips();
+    renderSectorChips();
+    renderRoomMoodChips();
+    updateSikdaeUI();
+    updateStorePoolCount();
+  }
   else { updatePoolCount(); }
 }
 function syncModeButtons() {
@@ -341,6 +438,45 @@ function setSource(src) {
   renderFilters();
   renderIntro();
   if (src === 'store') ensureStores();
+}
+
+/* 필터를 바꾸면 지금 뽑힌 카드는 새 조건과 안 맞을 수 있어 뽑기 안내로 돌아간다. */
+function resetStoreDraw() {
+  state.storePicks = [];
+  state.storePending = 0;
+  state.storeLastEmpty = '';
+  if (state.source === 'store') renderStoreIntro();
+}
+function setTime(key) {
+  if (!TIME_MODES.some(t => t.key === key) || state.time === key) return;
+  state.time = key;
+  saveSettings();
+  renderTimeChips();
+  resetStoreDraw();
+  updateStorePoolCount();
+  toast(`${TIME_LABEL[key]} 기준으로 바꿨어요`);
+}
+function setRoomOnly(on) {
+  state.roomOnly = !!on;
+  saveSettings();
+  renderRoomMoodChips();
+  resetStoreDraw();
+  updateStorePoolCount();
+}
+function setMood(mood) {
+  state.mood = MOODS.some(m => m.key === mood) ? mood : 'all';
+  saveSettings();
+  renderRoomMoodChips();
+  resetStoreDraw();
+  updateStorePoolCount();
+}
+function resetMetaFilter() {
+  state.roomOnly = false;
+  state.mood = 'all';
+  saveSettings();
+  renderRoomMoodChips();
+  resetStoreDraw();
+  updateStorePoolCount();
 }
 
 /* ── 화면: 결과 ─────────────────────────────── */
@@ -497,6 +633,92 @@ function storeHintOf(store) {
 function storeKeyOf(store) {
   return store.id || storeDisplayName(store).replace(/\s+/g, '');
 }
+
+/* ── 시간대: 저녁 위주 업종 판별 ────────────── */
+/* 상권정보 API에는 메뉴판이 없으므로 중분류·소분류와 상호 키워드로만 판별한다. */
+function isDinnerLikelyStore(store) {
+  if (!store) return false;
+  const mcls = store.mcls || '';
+  const sub = store.sub || '';
+  const name = storeDisplayName(store);
+  if (LUNCH_MCLS_WORDS.some(w => mcls.includes(w))) return false;
+  if (LUNCH_SUB_WORDS.some(w => sub.includes(w))) return false;
+  if (DINNER_SUB_WORDS.some(w => sub.includes(w))) return true;
+  if (DINNER_NAME_WORDS.some(w => name.includes(w))) return true;
+  return false;
+}
+
+/* ── 내 식당 기록: 단골 · 룸 · 분위기 · 시간대 예외 ── */
+function favoriteOf(store) { return state.favorites[storeKeyOf(store)] || null; }
+function isFavorite(store) { return !!favoriteOf(store); }
+function metaOf(store) { return state.meta[storeKeyOf(store)] || null; }
+function timeOverrideOf(store) { return state.timeOverride[storeKeyOf(store)] || ''; }
+function saveFavorites() { lsSet(LS.favorites, state.favorites); }
+function saveTimeOverride() { lsSet(LS.timeOverride, state.timeOverride); }
+function saveMeta() { lsSet(LS.meta, state.meta); }
+
+function toggleFavorite(store) {
+  const key = storeKeyOf(store);
+  if (state.favorites[key]) delete state.favorites[key];
+  else state.favorites[key] = { name: storeDisplayName(store), at: Date.now() };
+  saveFavorites();
+  return isFavorite(store);
+}
+function setTimeOverride(store, mode) {
+  const key = storeKeyOf(store);
+  const next = mode === 'lunchAlso' || mode === 'dinnerOnly' ? mode : '';
+  if (!next || state.timeOverride[key] === next) delete state.timeOverride[key];
+  else state.timeOverride[key] = next;
+  saveTimeOverride();
+  return state.timeOverride[key] || '';
+}
+function updateMeta(store, patch) {
+  const key = storeKeyOf(store);
+  const cur = state.meta[key] || { name: storeDisplayName(store), at: Date.now() };
+  Object.assign(cur, patch);
+  cur.name = cur.name || storeDisplayName(store);
+  cur.at = Date.now();
+  if (!cur.room && !cur.mood) delete state.meta[key];
+  else state.meta[key] = cur;
+  saveMeta();
+  return state.meta[key] || null;
+}
+function toggleRoom(store) {
+  const cur = metaOf(store) || {};
+  return updateMeta(store, { room: cur.room ? undefined : true, mood: cur.mood });
+}
+function toggleMood(store, mood) {
+  const cur = metaOf(store) || {};
+  return updateMeta(store, { mood: cur.mood === mood ? undefined : mood, room: cur.room });
+}
+function removeRecordTag(key, tag) {
+  if (tag === 'fav') { delete state.favorites[key]; saveFavorites(); return; }
+  if (tag === 'lunchAlso' || tag === 'dinnerOnly') { delete state.timeOverride[key]; saveTimeOverride(); return; }
+  const cur = state.meta[key];
+  if (!cur) return;
+  if (tag === 'room') delete cur.room;
+  else if (tag === 'quiet' || tag === 'lively') delete cur.mood;
+  if (!cur.room && !cur.mood) delete state.meta[key];
+  else state.meta[key] = cur;
+  saveMeta();
+}
+
+/* ‘전체’는 시간대 무관, ‘점심’만 저녁 위주 업종과 🌙 저녁만 예외를 건다. */
+function storePassesTime(store) {
+  const ov = timeOverrideOf(store);
+  if (state.time === 'all') return true;
+  if (state.time === 'dinner') return true;
+  if (ov === 'dinnerOnly') return false;
+  if (ov === 'lunchAlso') return true;
+  return !isDinnerLikelyStore(store);
+}
+function storePassesMeta(store) {
+  const m = metaOf(store) || {};
+  if (state.roomOnly && !m.room) return false;
+  if (state.mood !== 'all' && m.mood !== state.mood) return false;
+  return true;
+}
+
 /* 같은 상호가 층·호만 다르게 중복 등록된 경우 가장 가까운 한 곳만 쓴다. */
 function uniqueFoodStores() {
   const map = new Map();
@@ -507,7 +729,8 @@ function uniqueFoodStores() {
   }
   return Array.from(map.values());
 }
-function storePool() {
+/* 업종·식권 조건만 걸린 기본 후보(시간대·룸·분위기 필터 전) */
+function storeBasePool() {
   let list = uniqueFoodStores();
   if (state.sector !== 'all') list = list.filter(s => storeSectorOf(s) === state.sector);
   if (state.sikdaeOnly) {
@@ -516,6 +739,23 @@ function storePool() {
     if (state.sector === 'all') list = list.concat(sikdaeManualStores());
   }
   return list;
+}
+function storePool() {
+  return storeBasePool().filter(s => storePassesTime(s) && storePassesMeta(s));
+}
+/* 필터 하단 요약용: 시간대 제외·룸·분위기·단골 현황 */
+function storeTimeStats() {
+  const base = storeBasePool();
+  const timeKept = base.filter(storePassesTime);
+  const kept = timeKept.filter(storePassesMeta);
+  return {
+    total: base.length,
+    excluded: base.length - timeKept.length,
+    room: timeKept.filter(s => (metaOf(s) || {}).room).length,
+    mood: timeKept.filter(s => (metaOf(s) || {}).mood === state.mood).length,
+    kept: kept.length,
+    favs: kept.filter(isFavorite).length,
+  };
 }
 function renderStoreIntro() {
   state.storeLastEmpty = '';
@@ -552,6 +792,49 @@ function renderStoreIntro() {
     </div>`;
 }
 
+function storeBadgesHtml(store) {
+  const m = metaOf(store) || {};
+  const out = [];
+  if (isFavorite(store)) out.push('<span class="badge-fav" title="내가 단골로 표시한 식당">⭐ 단골</span>');
+  if (m.room) out.push('<span class="badge-room" title="내가 직접 기록한 정보(공공데이터 아님)">🚪 룸 있음</span>');
+  if (m.mood === 'quiet') out.push('<span class="badge-mood quiet" title="내가 직접 기록한 정보(공공데이터 아님)">🤫 조용</span>');
+  if (m.mood === 'lively') out.push('<span class="badge-mood lively" title="내가 직접 기록한 정보(공공데이터 아님)">🗣️ 시끌벅적</span>');
+  const ov = timeOverrideOf(store);
+  if (ov === 'lunchAlso') out.push('<span class="badge-time" title="점심 후보에 넣은 식당">🌞 점심도</span>');
+  if (ov === 'dinnerOnly') out.push('<span class="badge-time dinner" title="점심 후보에서 뺀 식당">🌙 저녁만</span>');
+  return out.join('');
+}
+function timeToggleHtml(store, index) {
+  const ov = timeOverrideOf(store);
+  if (state.time === 'lunch') {
+    return `<button type="button" class="time-toggle" data-act="time-dinner-only" data-index="${index}" aria-pressed="${ov === 'dinnerOnly'}" title="점심 후보에서 빼고 저녁에만 보여요">🌙 저녁만</button>`;
+  }
+  if (ov === 'lunchAlso') {
+    return `<button type="button" class="time-toggle" data-act="time-lunch-also" data-index="${index}" aria-pressed="true" title="다시 누르면 🌞 점심 포함 예외를 해제해요">🌞 점심도 해요 ✓</button>`;
+  }
+  if (isDinnerLikelyStore(store)) {
+    return `<button type="button" class="time-toggle" data-act="time-lunch-also" data-index="${index}" aria-pressed="false" title="저녁 위주 업종이지만 점심에도 가는 곳이면 표시해 주세요">🌞 점심도 해요</button>`;
+  }
+  return '';
+}
+/* 카드 하단: 한 줄짜리 컴팩트 알약 그룹 */
+function storePillsHtml(store, index) {
+  const fav = isFavorite(store);
+  const sik = storeIsSikdae(store);
+  const m = metaOf(store) || {};
+  return `
+      <div class="store-pill-row">
+        <button type="button" class="sikdae-toggle-mini" data-act="toggle-sikdae" data-index="${index}" aria-pressed="${sik}">🎫 식권대장${sik ? ' ✓' : ''}</button>
+        <button type="button" class="fav-toggle" data-act="toggle-fav" data-index="${index}" aria-pressed="${fav}" title="단골로 표시하면 뽑기 가중치가 5배">⭐ 단골${fav ? ' ✓' : ''}</button>
+        <button type="button" class="room-toggle" data-act="toggle-room" data-index="${index}" aria-pressed="${!!m.room}" title="룸이 있는지 직접 기록(공공데이터 아님)">🚪 룸${m.room ? ' ✓' : ''}</button>
+        <button type="button" class="mood-toggle" data-act="toggle-mood" data-mood="quiet" data-index="${index}" aria-pressed="${m.mood === 'quiet'}" title="조용한 분위기로 직접 기록(눌러서 해제)">🤫 조용</button>
+        <button type="button" class="mood-toggle" data-act="toggle-mood" data-mood="lively" data-index="${index}" aria-pressed="${m.mood === 'lively'}" title="시끌벅적한 분위기로 직접 기록(눌러서 해제)">🗣️ 시끌</button>
+      </div>
+      <div class="store-pill-row">
+        ${timeToggleHtml(store, index)}
+        <button type="button" class="card-choose" data-act="record-store" data-index="${index}">✓ 오늘 간 식당으로 기록</button>
+      </div>`;
+}
 function storeCardHtml(store, index) {
   if (store.manual) return manualStoreCardHtml(store, index);
   const sector = storeSectorOf(store);
@@ -572,6 +855,7 @@ function storeCardHtml(store, index) {
         <span class="store-dist">${Math.round(store.dist)}m · 도보 ${walkMin(store.dist)}분</span>
         ${sector ? `<span class="store-sect">${esc(SECTOR_LABEL[sector])}</span>` : ''}
         ${sik ? '<span class="badge-sikdae">🎫 식권대장</span>' : ''}
+        ${storeBadgesHtml(store)}
       </div>
       <p class="store-hint"><b>예상 메뉴</b> ${esc(hint)} 추정 <span>· 공공데이터 업종 기준이라 실제 메뉴와 다를 수 있어요</span></p>
       ${store.addr ? `<p class="store-addr">📍 ${esc(store.addr)}</p>` : ''}
@@ -579,9 +863,7 @@ function storeCardHtml(store, index) {
         <a class="map-link kakao" href="${kakaoUrl(store)}" target="_blank" rel="noopener noreferrer">카카오맵</a>
         <a class="map-link naver" href="${naverUrl(store)}" target="_blank" rel="noopener noreferrer">네이버지도</a>
       </div>
-      <div class="store-card-foot">
-        <button type="button" class="sikdae-toggle-mini" data-act="toggle-sikdae" data-index="${index}" aria-pressed="${sik}">🎫 식권대장${sik ? ' ✓' : ''}</button>
-        <button type="button" class="card-choose" data-act="record-store" data-index="${index}">✓ 오늘 간 식당으로 기록</button>
+      <div class="store-card-foot">${storePillsHtml(store, index)}
       </div>
     </article>`;
 }
@@ -601,15 +883,14 @@ function manualStoreCardHtml(store, index) {
       <div class="store-line">
         <span class="store-dist store-dist-unknown">거리 미확인</span>
         <span class="badge-sikdae">🎫 식권대장</span>
+        ${storeBadgesHtml(store)}
       </div>
       <p class="store-hint"><b>예상 메뉴</b> 업종 정보가 없어 메뉴는 알 수 없어요 <span>· 가맹점 이름만 등록된 곳이라 지도에서 한 번 확인해 주세요</span></p>
       <div class="store-links">
         <a class="map-link kakao" href="${kakaoUrl(store)}" target="_blank" rel="noopener noreferrer">카카오맵</a>
         <a class="map-link naver" href="${naverUrl(store)}" target="_blank" rel="noopener noreferrer">네이버지도</a>
       </div>
-      <div class="store-card-foot">
-        <button type="button" class="sikdae-toggle-mini" data-act="toggle-sikdae" data-index="${index}" aria-pressed="true">🎫 식권대장 ✓</button>
-        <button type="button" class="card-choose" data-act="record-store" data-index="${index}">✓ 오늘 간 식당으로 기록</button>
+      <div class="store-card-foot">${storePillsHtml(store, index)}
       </div>
     </article>`;
 }
@@ -618,10 +899,21 @@ function renderStoreResult() {
   state.storeLastEmpty = '';
   if (!state.storePicks.length) { renderStoreIntro(); return; }
   const cards = state.storePicks.map((s, i) => storeCardHtml(s, i)).join('');
+  const filterNote = [
+    TIME_LABEL[state.time] + ' 기준',
+    '업종 기준 추정',
+    state.sikdaeOnly ? '🎫 식권대장만' : '',
+    state.roomOnly ? '🚪 룸만' : '',
+    state.mood !== 'all' ? MOOD_LABEL[state.mood] : '',
+  ].filter(Boolean).join(' · ');
+  const timeWord = state.time === 'lunch' ? '점심' : state.time === 'dinner' ? '저녁' : '';
+  const title = state.mode === 'one'
+    ? (timeWord ? `오늘의 ${timeWord} 식당` : '오늘의 식당')
+    : `주변 식당 후보 ${state.storePicks.length}곳`;
   const head = `
     <div class="result-head">
-      <h2 class="result-title">${state.mode === 'one' ? '오늘의 점심 식당' : '주변 식당 후보 ' + state.storePicks.length + '곳'}</h2>
-      <span class="result-note">${esc(state.location.label)} · 도보 ${state.walk}분 · 업종 기준 추정${state.sikdaeOnly ? ' · 🎫 식권대장만' : ''}</span>
+      <h2 class="result-title">${title}</h2>
+      <span class="result-note">${esc(state.location.label)} · 도보 ${state.walk}분 · ${esc(filterNote)}</span>
     </div>`;
   const vetoCount = state.vetoedStores.size;
   const actions = `
@@ -726,6 +1018,26 @@ function renderEmptyStorePool(kind) {
       act: 'open-sikdae',
       label: '🎫 가맹점 등록하기',
     },
+    time: {
+      emoji: '🌙',
+      title: '지금 시간대에 뽑을 식당이 없어요',
+      desc: '🌞 점심에는 저녁 위주 업종(구이·곱창·횟집 등)이 기본으로 빠져요. 🌙 저녁·전체로 바꾸거나 카드에서 🌞 점심도 해요로 예외를 두면 나와요.',
+      act: 'reset-time',
+      label: '시간대 전체로',
+    },
+    meta: {
+      emoji: '🚪',
+      title: '조건에 맞는 기록이 아직 없어요',
+      desc: state.roomOnly && state.mood === 'all'
+        ? '아직 🚪 룸 있음으로 체크한 식당이 없어요. 카드에서 먼저 체크해 보세요.'
+        : state.mood === 'quiet'
+          ? '아직 🤫 조용으로 기록한 식당이 없어요. 카드에서 먼저 🤫 조용을 눌러 기록해 보세요.'
+          : state.mood === 'lively'
+            ? '아직 🗣️ 시끌벅적으로 기록한 식당이 없어요. 카드에서 먼저 🗣️ 시끌을 눌러 기록해 보세요.'
+            : '아직 🚪 룸·분위기를 기록한 식당이 없어요. 카드에서 먼저 체크해 보세요.',
+      act: 'reset-meta',
+      label: '조건 해제',
+    },
   }[kind] || {};
   state.storePicks = [];
   state.mode = 'intro';
@@ -739,6 +1051,42 @@ function renderEmptyStorePool(kind) {
     </div>`;
   updateStorePoolCount();
 }
+/* ⭐ 단골 5배 · 300m 이내 1.5배 · 500m 이내 1.2배 · 🎫 식권대장(필터 OFF) 1.3배 */
+function storeDistanceWeight(store) {
+  if (store.dist == null || !isFinite(store.dist)) return 1;
+  if (store.dist <= 300) return 1.5;
+  if (store.dist <= 500) return 1.2;
+  return 1;
+}
+function storeWeight(store) {
+  let w = storeDistanceWeight(store);
+  if (isFavorite(store)) w *= 5;
+  if (!state.sikdaeOnly && storeIsSikdae(store)) w *= 1.3;
+  return w;
+}
+/* 뽑은 카드가 지금 필터(시간대·룸·분위기)에서 빠지면 결과에서도 걷어낸다. */
+function pruneStorePicks() {
+  if (!state.storePicks.length) { updateStorePoolCount(); return; }
+  const keys = new Set(storePool().map(storeKeyOf));
+  const kept = state.storePicks.filter(s => keys.has(storeKeyOf(s)));
+  if (!kept.length) {
+    state.storePicks = [];
+    state.mode = 'intro';
+    renderStoreIntro();
+    updateStorePoolCount();
+    return;
+  }
+  state.storePicks = kept;
+  state.mode = kept.length === 1 ? 'one' : 'three';
+  renderStoreResult();
+}
+function afterRecordChange() {
+  updateStorePoolCount();
+  pruneStorePicks();
+  const dlg = $('#sikdaeDialog');
+  if (dlg && dlg.open) { renderSikdaeSummary(); renderRecordList(); }
+}
+
 function drawStores(count) {
   state.pickCount = count;
   syncPickButtons();
@@ -757,7 +1105,13 @@ function drawStores(count) {
 
   const base = storePool();
   if (!base.length) {
-    renderEmptyStorePool(state.sikdaeOnly ? 'sikdae' : (state.foodStores.length ? 'sector' : 'none'));
+    if (state.sikdaeOnly && !state.sikdae.length) { renderEmptyStorePool('sikdaeNone'); return; }
+    const pre = storeBasePool();
+    if (!pre.length) {
+      renderEmptyStorePool(state.sikdaeOnly ? 'sikdae' : (state.foodStores.length ? 'sector' : 'none'));
+      return;
+    }
+    renderEmptyStorePool(pre.some(storePassesTime) ? 'meta' : 'time');
     return;
   }
 
@@ -772,7 +1126,7 @@ function drawStores(count) {
     else note = '최근 뽑힌 식당까지 포함했어요';
   }
 
-  const picked = shuffle(list.slice()).slice(0, Math.min(count, list.length));
+  const picked = weightedPick(list, count, storeWeight);
   if (picked.length < count) note = `조건에 맞는 식당이 ${picked.length}곳뿐이에요`;
 
   state.storePicks = picked;
@@ -898,6 +1252,7 @@ function refreshSikdaeUI(options = {}) {
     renderSikdaeSummary();
     if (!options.keepStoreList) renderSikdaeStoreList();
     renderSikdaeList();
+    renderRecordList();
   }
 }
 function setSikdaeOnly(on) {
@@ -925,6 +1280,15 @@ function setSikdaeOnly(on) {
 function renderSikdaeSummary() {
   const total = $('#sikdaeTotal');
   if (total) total.textContent = state.sikdae.length;
+  const fav = $('#favTotal');
+  if (fav) fav.textContent = Object.keys(state.favorites).length;
+  const rec = $('#recSummary');
+  if (rec) {
+    const rooms = Object.values(state.meta).filter(m => m && m.room).length;
+    const exceptions = Object.values(state.timeOverride).filter(v => v === 'lunchAlso' || v === 'dinnerOnly').length;
+    rec.textContent = `🏷️ 룸·분위기 ${Object.keys(state.meta).length} · 🕒 예외 ${exceptions}`;
+    rec.title = `🚪 룸 있음 ${rooms}곳 · 🕒 시간대 예외 ${exceptions}곳`;
+  }
   const sub = $('#sikdaeMatchSummary');
   if (!sub) return;
   if (state.storesStatus === 'ready') {
@@ -1017,10 +1381,75 @@ function renderSikdaeList() {
     </li>`;
   }).join('');
 }
+/* ── 내 기록 탭: 단골 · 룸 · 분위기 · 시간대 예외 ── */
+function recordNameOf(key) {
+  const hit = state.foodStores.find(s => storeKeyOf(s) === key);
+  if (hit) return storeDisplayName(hit);
+  const recent = state.recentStores.find(r => r.id === key);
+  return recent ? recent.name : '';
+}
+function recordEntries() {
+  const map = new Map();
+  const touch = (key, name) => {
+    if (!map.has(key)) {
+      const resolved = (name && String(name).trim()) || recordNameOf(key) || key;
+      map.set(key, { key, name: resolved, tags: [] });
+    }
+    return map.get(key);
+  };
+  Object.keys(state.favorites).forEach((key) => {
+    const v = state.favorites[key] || {};
+    touch(key, v.name).tags.push('fav');
+  });
+  Object.keys(state.meta).forEach((key) => {
+    const v = state.meta[key] || {};
+    const entry = touch(key, v.name);
+    if (v.room) entry.tags.push('room');
+    if (v.mood === 'quiet' || v.mood === 'lively') entry.tags.push(v.mood);
+  });
+  Object.keys(state.timeOverride).forEach((key) => {
+    const mode = state.timeOverride[key];
+    if (mode === 'lunchAlso' || mode === 'dinnerOnly') touch(key, '').tags.push(mode);
+  });
+  return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name, 'ko'));
+}
+function renderRecordList() {
+  const wrap = $('#recordList');
+  if (!wrap) return;
+  const input = $('#recordSearch');
+  const q = sikNorm(input ? input.value : '');
+  const entries = recordEntries().filter(e => !q || sikNorm(e.name).includes(q));
+  if (!entries.length) {
+    wrap.classList.remove('is-scrollable');
+    wrap.innerHTML = `<p class="search-empty">${q
+      ? '검색 결과가 없어요. 다른 이름으로 찾아보세요.'
+      : '아직 기록한 식당이 없어요. 뽑힌 카드에서 ⭐ 단골·🚪 룸·🤫 조용·🗣️ 시끌을 눌러 남겨 보세요.'}</p>`;
+    return;
+  }
+  const nearby = state.storesStatus === 'ready' ? uniqueFoodStores() : [];
+  wrap.innerHTML = entries.map((entry) => {
+    const hit = nearby.find(s => storeKeyOf(s) === entry.key);
+    const meta = hit
+      ? `${Math.round(hit.dist)}m · ${[hit.mcls, hit.sub].filter(Boolean).join(' · ') || '음식점'}`
+      : (state.storesStatus === 'ready' ? '지금 반경 밖' : '주변 반경 확인 중');
+    const tags = entry.tags.map(tag =>
+      `<button type="button" class="rec-tag" data-rec-key="${esc(entry.key)}" data-rec-tag="${esc(tag)}" title="눌러서 해제">${esc(RECORD_TAG[tag] || tag)} ✕</button>`
+    ).join('');
+    return `<div class="rec-row">
+      <div class="rec-main">
+        <span class="rec-name">${esc(entry.name)}</span>
+        <span class="rec-meta">${esc(meta)}</span>
+      </div>
+      <div class="rec-tags">${tags}</div>
+    </div>`;
+  }).join('');
+  wrap.classList.toggle('is-scrollable', wrap.scrollHeight > wrap.clientHeight + 2);
+}
 function renderSikdaeDialog() {
   renderSikdaeSummary();
   renderSikdaeStoreList();
   renderSikdaeList();
+  renderRecordList();
 }
 function setSikdaeTab(name) {
   $$('#sikdaeDialog .tab').forEach((t) => {
@@ -1031,12 +1460,14 @@ function setSikdaeTab(name) {
   $$('#sikdaeDialog .tab-pane').forEach((p) => { p.hidden = p.dataset.pane !== name; });
   if (name === 'onetouch') renderSikdaeStoreList();
   if (name === 'list') renderSikdaeList();
+  if (name === 'records') renderRecordList();
 }
 function openSikdaeDialog(tab) {
   setSikdaeTab(tab || 'onetouch');
   renderSikdaeSummary();
   renderSikdaeStoreList();
   renderSikdaeList();
+  renderRecordList();
   openDialog($('#sikdaeDialog'));
   if (state.storesStatus !== 'ready' && state.storesStatus !== 'loading') ensureStores();
 }
@@ -1104,6 +1535,16 @@ function bindSikdaeEvents() {
     refreshSikdaeUI({ keepStoreList: true });
   });
   $('#sikdaeSearch').addEventListener('input', renderSikdaeStoreList);
+  $('#recordSearch').addEventListener('input', renderRecordList);
+  $('#recordList').addEventListener('click', (e) => {
+    const tag = e.target.closest('[data-rec-tag]');
+    if (!tag) return;
+    removeRecordTag(tag.dataset.recKey, tag.dataset.recTag);
+    renderSikdaeSummary();
+    renderRecordList();
+    afterRecordChange();
+    toast('기록을 해제했어요');
+  });
   $('#sikdaePasteApply').addEventListener('click', applySikdaePaste);
   $('#sikdaePaste').addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); applySikdaePaste(); }
@@ -1305,7 +1746,7 @@ function applyStores(list, partial) {
   state.loadedCount = list.length;
   placeCache.clear();
   updateSikdaeUI();
-  if (state.source === 'store') updateStorePoolCount();
+  if (state.source === 'store') { renderRoomMoodChips(); updateStorePoolCount(); }
   const sikDialog = $('#sikdaeDialog');
   if (sikDialog && sikDialog.open) renderSikdaeDialog();
   renderResultIfAny();
@@ -1666,6 +2107,9 @@ function saveSettings() {
     skipRecent: state.skipRecent,
     location: state.location.source === 'default' ? null : state.location,
     sikdaeOnly: state.sikdaeOnly,
+    time: state.time,
+    roomOnly: state.roomOnly,
+    mood: state.mood,
   });
 }
 function renderResultIfAny() {
@@ -1779,6 +2223,19 @@ function bindEvents() {
     setSource(btn.dataset.source);
   });
 
+  // 시간대 · 공간·분위기 필터
+  $('#timeChips').addEventListener('click', (e) => {
+    const chip = e.target.closest('[data-time]');
+    if (!chip) return;
+    setTime(chip.dataset.time);
+  });
+  $('#roomMoodChips').addEventListener('click', (e) => {
+    const room = e.target.closest('[data-room]');
+    if (room) { setRoomOnly(!state.roomOnly); return; }
+    const mood = e.target.closest('[data-mood]');
+    if (mood) setMood(mood.dataset.mood);
+  });
+
   // 업종 필터
   $('#sectorChips').addEventListener('click', (e) => {
     const chip = e.target.closest('.chip');
@@ -1853,6 +2310,60 @@ function bindEvents() {
       return;
     }
     if (act === 'open-sikdae') { openSikdaeDialog('onetouch'); return; }
+    if (act === 'toggle-fav') {
+      const store = state.storePicks[Number(btn.dataset.index || 0)];
+      if (!store) return;
+      const on = toggleFavorite(store);
+      afterRecordChange();
+      toast(on
+        ? `‘${storeDisplayName(store)}’ ⭐ 단골로 표시했어요 · 뽑힐 확률이 높아져요`
+        : `‘${storeDisplayName(store)}’ ⭐ 단골을 해제했어요`);
+      return;
+    }
+    if (act === 'toggle-room') {
+      const store = state.storePicks[Number(btn.dataset.index || 0)];
+      if (!store) return;
+      const m = toggleRoom(store);
+      afterRecordChange();
+      toast(m && m.room
+        ? `‘${storeDisplayName(store)}’ 🚪 룸 있음으로 기록했어요`
+        : `‘${storeDisplayName(store)}’ 룸 기록을 지웠어요`);
+      return;
+    }
+    if (act === 'toggle-mood') {
+      const store = state.storePicks[Number(btn.dataset.index || 0)];
+      if (!store) return;
+      const mood = btn.dataset.mood;
+      const m = toggleMood(store, mood);
+      afterRecordChange();
+      toast(m && m.mood
+        ? `‘${storeDisplayName(store)}’ ${MOOD_LABEL[m.mood]}으로 기록했어요`
+        : `‘${storeDisplayName(store)}’ 분위기 기록을 지웠어요`);
+      return;
+    }
+    if (act === 'time-dinner-only') {
+      const store = state.storePicks[Number(btn.dataset.index || 0)];
+      if (!store) return;
+      const name = storeDisplayName(store);
+      setTimeOverride(store, 'dinnerOnly');
+      afterRecordChange();
+      if (state.source === 'store' && !state.storePicks.length) renderStoreIntro();
+      toast(`‘${name}’은 🌙 저녁 전용으로 표시했어요 · 점심 후보에서 빠져요`);
+      return;
+    }
+    if (act === 'time-lunch-also') {
+      const store = state.storePicks[Number(btn.dataset.index || 0)];
+      if (!store) return;
+      const name = storeDisplayName(store);
+      const mode = setTimeOverride(store, 'lunchAlso');
+      afterRecordChange();
+      toast(mode === 'lunchAlso'
+        ? `‘${name}’을 🌞 점심에도 넣었어요`
+        : `‘${name}’ 🌞 점심 포함 예외를 해제했어요`);
+      return;
+    }
+    if (act === 'reset-time') { setTime('all'); return; }
+    if (act === 'reset-meta') { resetMetaFilter(); return; }
     if (act === 'record-store') {
       const idx = Number(btn.dataset.index || 0);
       const store = state.storePicks[idx];
@@ -2008,6 +2519,39 @@ function bindEvents() {
 }
 
 /* ── 시작 ─────────────────────────────────── */
+function sanitizeFavorites(raw) {
+  const out = {};
+  if (!raw || typeof raw !== 'object') return out;
+  Object.keys(raw).forEach((key) => {
+    if (!key) return;
+    const v = raw[key];
+    if (v && typeof v === 'object') out[key] = { name: String(v.name || ''), at: Number(v.at) || 0 };
+    else out[key] = { name: '', at: 0 };
+  });
+  return out;
+}
+function sanitizeTimeOverride(raw) {
+  const out = {};
+  if (!raw || typeof raw !== 'object') return out;
+  Object.keys(raw).forEach((key) => {
+    const v = raw[key];
+    if (key && (v === 'lunchAlso' || v === 'dinnerOnly')) out[key] = v;
+  });
+  return out;
+}
+function sanitizeMeta(raw) {
+  const out = {};
+  if (!raw || typeof raw !== 'object') return out;
+  Object.keys(raw).forEach((key) => {
+    const v = raw[key];
+    if (!key || !v || typeof v !== 'object') return;
+    const entry = { name: String(v.name || ''), at: Number(v.at) || 0 };
+    if (v.room) entry.room = true;
+    if (v.mood === 'quiet' || v.mood === 'lively') entry.mood = v.mood;
+    if (entry.room || entry.mood) out[key] = entry;
+  });
+  return out;
+}
 function boot() {
   const settings = lsGet(LS.settings, {}) || {};
   if (settings.location && isFinite(settings.location.lat) && isFinite(settings.location.lon)) {
@@ -2025,6 +2569,12 @@ function boot() {
     .filter(e => e && typeof e.name === 'string' && e.name.trim())
     .map(e => ({ name: e.name.replace(/\s+/g, ' ').trim(), at: Number(e.at) || Date.now(), ...(e.strict ? { strict: true } : {}) }));
   state.sikdaeOnly = !!settings.sikdaeOnly;
+  state.time = TIME_MODES.some(t => t.key === settings.time) ? settings.time : 'lunch';
+  state.roomOnly = !!settings.roomOnly;
+  state.mood = settings.mood === 'quiet' || settings.mood === 'lively' ? settings.mood : 'all';
+  state.favorites = sanitizeFavorites(lsGet(LS.favorites, {}));
+  state.timeOverride = sanitizeTimeOverride(lsGet(LS.timeOverride, {}));
+  state.meta = sanitizeMeta(lsGet(LS.meta, {}));
 
   $('#skipRecent').checked = state.skipRecent;
   renderChips();

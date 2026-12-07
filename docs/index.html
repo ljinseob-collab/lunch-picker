@@ -7,7 +7,7 @@
 <meta name="description" content="상황과 예산만 고르면 메뉴와 내 주변 실제 식당을 바로 추천해 주는 직장인 점심 결정 사이트">
 <meta name="theme-color" content="#faf9f6">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%8D%BD%EF%B8%8F%3C/text%3E%3C/svg%3E">
-<link rel="stylesheet" href="style.css?v=20261207e">
+<link rel="stylesheet" href="style.css?v=20261207f">
 </head>
 <body>
 
@@ -55,18 +55,26 @@
 
     <div id="storeFilters" class="filter-set" hidden>
       <div class="filter-row">
+        <span class="filter-label">시간대</span>
+        <div class="chips" id="timeChips" role="group" aria-label="시간대 선택"></div>
+      </div>
+      <div class="filter-row">
         <span class="filter-label">식권</span>
         <div class="sikdae-controls">
           <button type="button" class="chip sikdae-chip" id="sikdaeToggle" aria-pressed="false" aria-controls="sikdaeDialog">
             <span aria-hidden="true">🎫</span> 식권대장만
             <span class="chip-count" id="sikdaeCount">등록 0</span>
           </button>
-          <button type="button" class="link-btn" id="sikdaeManageBtn" aria-haspopup="dialog" aria-controls="sikdaeDialog">🎫 관리</button>
+          <button type="button" class="link-btn" id="sikdaeManageBtn" aria-haspopup="dialog" aria-controls="sikdaeDialog" title="식권대장·단골·룸·분위기·시간대 기록 관리">⚙️ 식당 관리</button>
         </div>
       </div>
       <div class="filter-row">
         <span class="filter-label">업종</span>
         <div class="chips" id="sectorChips" role="group" aria-label="업종 선택"></div>
+      </div>
+      <div class="filter-row">
+        <span class="filter-label" title="룸·분위기">옵션</span>
+        <div class="chips" id="roomMoodChips" role="group" aria-label="룸·분위기 필터"></div>
       </div>
       <div class="filter-foot">
         <label class="switch" for="skipRecentStores">
@@ -225,22 +233,29 @@
   </div>
 </dialog>
 
-<!-- 식권대장 가맹점 관리 -->
+<!-- 내 식당 관리 (식권대장 · 단골 · 룸·분위기 · 시간대) -->
 <dialog id="sikdaeDialog" class="modal wide" aria-labelledby="sikdaeDialogTitle">
   <div class="modal-head">
-    <h2 id="sikdaeDialogTitle">🎫 식권대장 가맹점</h2>
+    <h2 id="sikdaeDialogTitle">🏪 내 식당 관리</h2>
     <form method="dialog"><button class="icon-close" aria-label="닫기">✕</button></form>
   </div>
   <div class="modal-body sikdae-body">
     <div class="sikdae-summary">
-      <span class="sikdae-summary-main">등록 <b id="sikdaeTotal">0</b>곳</span>
-      <span class="sikdae-summary-sub" id="sikdaeMatchSummary">주변 식당 정보 없음</span>
+      <div class="sikdae-summary-col">
+        <span class="sikdae-summary-main">등록 <b id="sikdaeTotal">0</b>곳</span>
+        <span class="sikdae-summary-sub" id="sikdaeMatchSummary">주변 식당 정보 없음</span>
+      </div>
+      <div class="sikdae-summary-col right">
+        <span class="sikdae-summary-main">⭐ 단골 <b id="favTotal">0</b></span>
+        <span class="sikdae-summary-sub" id="recSummary">🏷️ 룸·분위기 0 · 🕒 예외 0</span>
+      </div>
     </div>
 
-    <div class="tabs" role="tablist" aria-label="식권대장 가맹점 관리">
+    <div class="tabs" role="tablist" aria-label="내 식당 관리">
       <button type="button" class="tab" role="tab" id="tabOneTouch" data-tab="onetouch" aria-selected="true" aria-controls="paneOneTouch">주변 식당 체크</button>
       <button type="button" class="tab" role="tab" id="tabPaste" data-tab="paste" aria-selected="false" aria-controls="panePaste" tabindex="-1">목록 붙여넣기</button>
       <button type="button" class="tab" role="tab" id="tabList" data-tab="list" aria-selected="false" aria-controls="paneList" tabindex="-1">등록 목록</button>
+      <button type="button" class="tab" role="tab" id="tabRecords" data-tab="records" aria-selected="false" aria-controls="paneRecords" tabindex="-1">🏷️ 내 기록</button>
     </div>
 
     <section class="tab-pane" id="paneOneTouch" role="tabpanel" aria-labelledby="tabOneTouch" data-pane="onetouch">
@@ -270,6 +285,14 @@
       </div>
       <p class="m-hint">‘목록 복사’로 백업해 두면 기기를 바꿔도 붙여넣기로 되살릴 수 있어요.</p>
       <ul class="menu-list" id="sikdaeList"></ul>
+    </section>
+
+    <section class="tab-pane" id="paneRecords" role="tabpanel" aria-labelledby="tabRecords" data-pane="records" hidden>
+      <p class="m-hint">⭐ 단골·🚪 룸·🤫 조용·🗣️ 시끌벅적·🕒 시간대 예외는 공공데이터에 없어서 직접 체크한 것만 남겨요. 이름으로 찾고, 항목을 눌러 한 번에 해제할 수 있어요.</p>
+      <div class="search-row">
+        <input id="recordSearch" type="search" placeholder="기록한 식당 이름으로 찾기" autocomplete="off" enterkeyhint="search">
+      </div>
+      <div class="sikdae-list-wrap" id="recordList"></div>
     </section>
   </div>
 </dialog>
@@ -316,6 +339,6 @@
 
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-<script src="app.js?v=20261207e"></script>
+<script src="app.js?v=20261207f"></script>
 </body>
 </html>
