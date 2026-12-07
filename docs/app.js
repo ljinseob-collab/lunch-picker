@@ -799,29 +799,45 @@ function findSikEntry(name) {
   return state.sikdae.find(e => sikNorm(e.name) === key) || null;
 }
 function isSikdaeName(name) {
-  if (!sikNorm(name)) return false;
-  return state.sikdae.some(e => sikNameMatch(e.name, name));
+  const norm = sikNorm(name);
+  if (!norm) return false;
+  return state.sikdae.some(e => (e.strict ? sikNorm(e.name) === norm : sikNameMatch(e.name, name)));
+}
+/* 등록 항목과 상권정보 식당이 같은 곳인지. 직접 체크한 항목은 상호가 정확히 같아야 한다. */
+function sikEntryMatchesStore(entry, store) {
+  const storeName = storeDisplayName(store);
+  if (entry.strict) return sikNorm(entry.name) === sikNorm(storeName);
+  return sikNameMatch(entry.name, storeName);
 }
 function storeIsSikdae(store) {
   return !!store && isSikdaeName(storeDisplayName(store));
 }
 function saveSikdae() { lsSet(LS.sikdae, state.sikdae); }
-function addSikdaeNames(names) {
+function addSikdaeNames(names, strict = false) {
   const added = [];
   let dup = 0;
   for (const raw of names) {
     const name = String(raw == null ? '' : raw).replace(/\s+/g, ' ').trim();
     if (!name) continue;
-    if (findSikEntry(name)) { dup++; continue; }
-    state.sikdae.push({ name, at: Date.now() });
+    if (findSikEntry(name)) {
+      dup++;
+      const existing = findSikEntry(name);
+      if (strict && existing && !existing.strict) { existing.strict = true; saveSikdae(); }
+      continue;
+    }
+    state.sikdae.push(strict ? { name, at: Date.now(), strict: true } : { name, at: Date.now() });
     added.push(name);
   }
   if (added.length) saveSikdae();
   return { added, dup };
 }
+/* 상호가 정확히 같은 항목을 먼저 지우고, 없으면 부분일치로 지운다. */
 function removeSikdaeMatching(name) {
   const before = state.sikdae.length;
-  state.sikdae = state.sikdae.filter(e => !sikNameMatch(e.name, name));
+  const key = sikNorm(name);
+  let next = state.sikdae.filter(e => sikNorm(e.name) !== key);
+  if (next.length === before) next = state.sikdae.filter(e => !sikNameMatch(e.name, name));
+  state.sikdae = next;
   if (state.sikdae.length !== before) saveSikdae();
   return before - state.sikdae.length;
 }
@@ -831,7 +847,7 @@ function sikdaeManualStores() {
   const out = [];
   const seen = new Set();
   for (const entry of state.sikdae) {
-    if (nearby.some(s => sikNameMatch(entry.name, storeDisplayName(s)))) continue;
+    if (nearby.some(s => sikEntryMatchesStore(entry, s))) continue;
     const key = sikNorm(entry.name);
     if (!key || seen.has(key)) continue;
     seen.add(key);
@@ -982,7 +998,7 @@ function renderSikdaeList() {
   ul.innerHTML = state.sikdae.map((entry) => {
     let meta = '직접 등록';
     if (nearby.length) {
-      const hit = nearby.filter(s => sikNameMatch(entry.name, storeDisplayName(s))).length;
+      const hit = nearby.filter(s => sikEntryMatchesStore(entry, s)).length;
       meta = hit ? `주변 매칭 ${hit}곳` : '주변에 없음 · 직접 후보';
     }
     return `<li>
@@ -1069,7 +1085,7 @@ function bindSikdaeEvents() {
     if (!input) return;
     const name = input.dataset.sikName;
     if (input.checked) {
-      addSikdaeNames([name]);
+      addSikdaeNames([name], true);
       toast(`‘${name}’ 가맹점으로 등록했어요`);
     } else {
       const removed = removeSikdaeMatching(name);
@@ -1809,7 +1825,7 @@ function bindEvents() {
       const name = storeDisplayName(store);
       const on = !storeIsSikdae(store);
       if (on) {
-        addSikdaeNames([name]);
+        addSikdaeNames([name], true);
         toast(`‘${name}’ 식권대장 가맹점으로 등록했어요`);
       } else {
         const removed = removeSikdaeMatching(name);
@@ -1997,7 +2013,7 @@ function boot() {
   state.recentStores = (lsGet(LS.recentStores, []) || []).filter(r => r && r.id && r.at);
   state.sikdae = (lsGet(LS.sikdae, []) || [])
     .filter(e => e && typeof e.name === 'string' && e.name.trim())
-    .map(e => ({ name: e.name.replace(/\s+/g, ' ').trim(), at: Number(e.at) || Date.now() }));
+    .map(e => ({ name: e.name.replace(/\s+/g, ' ').trim(), at: Number(e.at) || Date.now(), ...(e.strict ? { strict: true } : {}) }));
   state.sikdaeOnly = !!settings.sikdaeOnly;
 
   $('#skipRecent').checked = state.skipRecent;
