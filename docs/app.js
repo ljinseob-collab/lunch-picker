@@ -179,6 +179,7 @@ const state = {
   vetoedStores: new Set(),
   storePicks: [],
   storePending: 0,
+  storeLastEmpty: '',
   recentStores: [],
   customMenus: [],
   hiddenMenus: [],
@@ -517,6 +518,7 @@ function storePool() {
   return list;
 }
 function renderStoreIntro() {
+  state.storeLastEmpty = '';
   const status = state.storesStatus;
   if (status === 'loading') {
     $('#result').innerHTML = `
@@ -613,6 +615,7 @@ function manualStoreCardHtml(store, index) {
 }
 
 function renderStoreResult() {
+  state.storeLastEmpty = '';
   if (!state.storePicks.length) { renderStoreIntro(); return; }
   const cards = state.storePicks.map((s, i) => storeCardHtml(s, i)).join('');
   const head = `
@@ -726,6 +729,7 @@ function renderEmptyStorePool(kind) {
   }[kind] || {};
   state.storePicks = [];
   state.mode = 'intro';
+  state.storeLastEmpty = kind;
   $('#result').innerHTML = `
     <div class="empty-card">
       <div class="empty-emoji">${conf.emoji || '🏪'}</div>
@@ -885,6 +889,10 @@ function updateSikdaeUI() {
 function refreshSikdaeUI(options = {}) {
   updateSikdaeUI();
   updateStorePoolCount();
+  // ‘가맹점 없음’ 안내를 보던 중에 등록되면 바로 뽑기 안내로 바꿔 준다.
+  if (state.source === 'store' && state.storeLastEmpty === 'sikdaeNone' && state.sikdae.length) {
+    renderStoreIntro();
+  }
   const dialog = $('#sikdaeDialog');
   if (dialog && dialog.open) {
     renderSikdaeSummary();
