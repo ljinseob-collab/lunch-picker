@@ -968,6 +968,7 @@ function renderSikdaeStoreList() {
       sikNorm(storeDisplayName(s)).includes(q) || sikNorm([s.mcls, s.sub].join(' ')).includes(q));
   }
   if (!list.length) {
+    wrap.classList.remove('is-scrollable');
     wrap.innerHTML = `<p class="search-empty">${q ? '검색 결과가 없어요. 다른 이름으로 찾아보세요.' : '반경 안에 주변 식당이 없어요.'}</p>`;
     return;
   }
@@ -992,6 +993,7 @@ function renderSikdaeStoreList() {
     ? `<p class="search-empty">${list.length.toLocaleString('ko-KR')}곳 중 ${LIMIT}곳만 보여요. 검색으로 좁혀 보세요.</p>`
     : '';
   wrap.innerHTML = rows + more;
+  wrap.classList.toggle('is-scrollable', wrap.scrollHeight > wrap.clientHeight + 2);
 }
 function renderSikdaeList() {
   const ul = $('#sikdaeList');
