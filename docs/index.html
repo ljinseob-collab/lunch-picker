@@ -7,7 +7,7 @@
 <meta name="description" content="상황과 예산만 고르면 메뉴와 내 주변 실제 식당을 바로 추천해 주는 직장인 점심 결정 사이트">
 <meta name="theme-color" content="#faf9f6">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%8D%BD%EF%B8%8F%3C/text%3E%3C/svg%3E">
-<link rel="stylesheet" href="style.css?v=20261202c">
+<link rel="stylesheet" href="style.css?v=20261207a">
 </head>
 <body>
 
@@ -54,6 +54,16 @@
     </div>
 
     <div id="storeFilters" class="filter-set" hidden>
+      <div class="filter-row">
+        <span class="filter-label">식권</span>
+        <div class="sikdae-controls">
+          <button type="button" class="chip sikdae-chip" id="sikdaeToggle" aria-pressed="false" aria-controls="sikdaeDialog">
+            <span aria-hidden="true">🎫</span> 식권대장만
+            <span class="chip-count" id="sikdaeCount">등록 0</span>
+          </button>
+          <button type="button" class="link-btn" id="sikdaeManageBtn" aria-haspopup="dialog" aria-controls="sikdaeDialog">🎫 관리</button>
+        </div>
+      </div>
       <div class="filter-row">
         <span class="filter-label">업종</span>
         <div class="chips" id="sectorChips" role="group" aria-label="업종 선택"></div>
@@ -215,6 +225,55 @@
   </div>
 </dialog>
 
+<!-- 식권대장 가맹점 관리 -->
+<dialog id="sikdaeDialog" class="modal wide" aria-labelledby="sikdaeDialogTitle">
+  <div class="modal-head">
+    <h2 id="sikdaeDialogTitle">🎫 식권대장 가맹점</h2>
+    <form method="dialog"><button class="icon-close" aria-label="닫기">✕</button></form>
+  </div>
+  <div class="modal-body sikdae-body">
+    <div class="sikdae-summary">
+      <span class="sikdae-summary-main">등록 <b id="sikdaeTotal">0</b>곳</span>
+      <span class="sikdae-summary-sub" id="sikdaeMatchSummary">주변 식당 정보 없음</span>
+    </div>
+
+    <div class="tabs" role="tablist" aria-label="식권대장 가맹점 관리">
+      <button type="button" class="tab" role="tab" id="tabOneTouch" data-tab="onetouch" aria-selected="true" aria-controls="paneOneTouch">주변 식당 체크</button>
+      <button type="button" class="tab" role="tab" id="tabPaste" data-tab="paste" aria-selected="false" aria-controls="panePaste" tabindex="-1">목록 붙여넣기</button>
+      <button type="button" class="tab" role="tab" id="tabList" data-tab="list" aria-selected="false" aria-controls="paneList" tabindex="-1">등록 목록</button>
+    </div>
+
+    <section class="tab-pane" id="paneOneTouch" role="tabpanel" aria-labelledby="tabOneTouch" data-pane="onetouch">
+      <p class="m-hint">주변 식당을 켜 두면 ‘🎫 식권대장만’으로 뽑을 때 이 식당들만 나와요. 검색으로 좁히고 스위치로 바로 등록·해제하세요.</p>
+      <div class="search-row">
+        <input id="sikdaeSearch" type="search" placeholder="상호·업종으로 찾기" autocomplete="off" enterkeyhint="search">
+      </div>
+      <div class="sikdae-list-wrap" id="sikdaeStoreList"></div>
+    </section>
+
+    <section class="tab-pane" id="panePaste" role="tabpanel" aria-labelledby="tabPaste" data-pane="paste" hidden>
+      <p class="m-hint">줄바꿈이나 쉼표(,)로 구분해 붙여넣으면 한 번에 등록돼요. 띄어쓰기·대소문기를 무시하고 주변 식당과 비슷한 이름까지 찾아 매칭해요.</p>
+      <textarea id="sikdaePaste" rows="6" placeholder="예:&#10;김밥천국 역삼점&#10;본죽, 서브웨이 강남"></textarea>
+      <div class="form-foot">
+        <span class="status" id="sikdaePasteStatus" aria-live="polite"></span>
+        <button type="button" class="btn small" id="sikdaePasteApply">목록에 추가</button>
+      </div>
+    </section>
+
+    <section class="tab-pane" id="paneList" role="tabpanel" aria-labelledby="tabList" data-pane="list" hidden>
+      <div class="m-section-head">
+        <h3>등록된 가맹점 <span class="count-badge" id="sikdaeListCount">0</span></h3>
+        <div class="sikdae-list-actions">
+          <button type="button" class="text-btn" id="sikdaeCopy">목록 복사</button>
+          <button type="button" class="text-btn" id="sikdaeClear">전체 초기화</button>
+        </div>
+      </div>
+      <p class="m-hint">‘목록 복사’로 백업해 두면 기기를 바꿔도 붙여넣기로 되살릴 수 있어요.</p>
+      <ul class="menu-list" id="sikdaeList"></ul>
+    </section>
+  </div>
+</dialog>
+
 <!-- 1/N 정산기 -->
 <dialog id="dutchDialog" class="modal" aria-labelledby="dutchDialogTitle">
   <div class="modal-head">
@@ -257,6 +316,6 @@
 
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-<script src="app.js?v=20261202c"></script>
+<script src="app.js?v=20261207a"></script>
 </body>
 </html>

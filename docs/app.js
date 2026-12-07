@@ -146,6 +146,7 @@ const LS = {
   hidden: 'lunch.v1.hidden',
   stores: 'lunch.v1.stores',
   recentStores: 'lunch.v1.recentStores',
+  sikdae: 'lunch.v1.sikdae',
 };
 function lsGet(key, fallback) {
   try {
@@ -173,6 +174,8 @@ const state = {
   drawNote: '',
   sector: 'all',
   skipRecentStores: false,
+  sikdaeOnly: false,    // 식권대장 가맹점만 뽑기
+  sikdae: [],           // [{ name, at }] 등록한 식권대장 가맹점 이름
   vetoedStores: new Set(),
   storePicks: [],
   storePending: 0,
@@ -295,13 +298,20 @@ function updateStorePoolCount() {
   if (state.storesStatus !== 'ready') { el.textContent = '위치 확인 중…'; return; }
   const base = storePool();
   const left = base.filter(s => !state.vetoedStores.has(storeKeyOf(s))).length;
+  if (state.sikdaeOnly) {
+    const manual = state.sector === 'all' ? sikdaeManualStores().length : 0;
+    el.textContent = `🎫 식권대장 ${left}곳 · 등록 ${state.sikdae.length}개`
+      + (manual ? ` · 직접 등록 ${manual}곳 포함` : '')
+      + (state.vetoedStores.size ? ` · 이번에 ${state.vetoedStores.size}곳 제외` : '');
+    return;
+  }
   el.textContent = `주변 식당 ${left}곳` + (state.vetoedStores.size ? ` · 이번에 ${state.vetoedStores.size}곳 제외` : '');
 }
 function renderFilters() {
   const isStore = state.source === 'store';
   $('#menuFilters').hidden = isStore;
   $('#storeFilters').hidden = !isStore;
-  if (isStore) { renderSectorChips(); updateStorePoolCount(); }
+  if (isStore) { renderSectorChips(); updateSikdaeUI(); updateStorePoolCount(); }
   else { updatePoolCount(); }
 }
 function syncModeButtons() {
@@ -499,6 +509,11 @@ function uniqueFoodStores() {
 function storePool() {
   let list = uniqueFoodStores();
   if (state.sector !== 'all') list = list.filter(s => storeSectorOf(s) === state.sector);
+  if (state.sikdaeOnly) {
+    list = list.filter(storeIsSikdae);
+    // 상권정보 API에 안 잡히는 가맹점만 등록한 경우에도 빈 화면이 되지 않도록 직접 등록 후보를 더한다.
+    if (state.sector === 'all') list = list.concat(sikdaeManualStores());
+  }
   return list;
 }
 function renderStoreIntro() {
@@ -536,10 +551,12 @@ function renderStoreIntro() {
 }
 
 function storeCardHtml(store, index) {
+  if (store.manual) return manualStoreCardHtml(store, index);
   const sector = storeSectorOf(store);
   const emoji = SECTOR_EMOJI[sector] || '🏪';
   const cat = [store.mcls, store.sub].filter(Boolean).join(' · ');
   const hint = storeHintOf(store);
+  const sik = storeIsSikdae(store);
   return `
     <article class="store-card" data-store="${esc(storeKeyOf(store))}">
       <div class="store-head">
@@ -552,6 +569,7 @@ function storeCardHtml(store, index) {
       <div class="store-line">
         <span class="store-dist">${Math.round(store.dist)}m · 도보 ${walkMin(store.dist)}분</span>
         ${sector ? `<span class="store-sect">${esc(SECTOR_LABEL[sector])}</span>` : ''}
+        ${sik ? '<span class="badge-sikdae">🎫 식권대장</span>' : ''}
       </div>
       <p class="store-hint"><b>예상 메뉴</b> ${esc(hint)} 추정 <span>· 공공데이터 업종 기준이라 실제 메뉴와 다를 수 있어요</span></p>
       ${store.addr ? `<p class="store-addr">📍 ${esc(store.addr)}</p>` : ''}
@@ -559,7 +577,38 @@ function storeCardHtml(store, index) {
         <a class="map-link kakao" href="${kakaoUrl(store)}" target="_blank" rel="noopener noreferrer">카카오맵</a>
         <a class="map-link naver" href="${naverUrl(store)}" target="_blank" rel="noopener noreferrer">네이버지도</a>
       </div>
-      <button type="button" class="card-choose" data-act="record-store" data-index="${index}">✓ 오늘 간 식당으로 기록</button>
+      <div class="store-card-foot">
+        <button type="button" class="sikdae-toggle-mini" data-act="toggle-sikdae" data-index="${index}" aria-pressed="${sik}">🎫 식권대장${sik ? ' ✓' : ''}</button>
+        <button type="button" class="card-choose" data-act="record-store" data-index="${index}">✓ 오늘 간 식당으로 기록</button>
+      </div>
+    </article>`;
+}
+
+/* 상권정보에 안 잡혀 이름만 등록된 가맹점 카드 */
+function manualStoreCardHtml(store, index) {
+  const name = storeDisplayName(store);
+  return `
+    <article class="store-card manual" data-store="${esc(storeKeyOf(store))}">
+      <div class="store-head">
+        <span class="store-emoji" aria-hidden="true">🎫</span>
+        <div>
+          <h2 class="store-name">${esc(name)}</h2>
+          <p class="store-cat">직접 등록한 가맹점 · 주변 상권정보에 없음</p>
+        </div>
+      </div>
+      <div class="store-line">
+        <span class="store-dist store-dist-unknown">거리 미확인</span>
+        <span class="badge-sikdae">🎫 식권대장</span>
+      </div>
+      <p class="store-hint"><b>예상 메뉴</b> 업종 정보가 없어 메뉴는 알 수 없어요 <span>· 가맹점 이름만 등록된 곳이라 지도에서 한 번 확인해 주세요</span></p>
+      <div class="store-links">
+        <a class="map-link kakao" href="${kakaoUrl(store)}" target="_blank" rel="noopener noreferrer">카카오맵</a>
+        <a class="map-link naver" href="${naverUrl(store)}" target="_blank" rel="noopener noreferrer">네이버지도</a>
+      </div>
+      <div class="store-card-foot">
+        <button type="button" class="sikdae-toggle-mini" data-act="toggle-sikdae" data-index="${index}" aria-pressed="true">🎫 식권대장 ✓</button>
+        <button type="button" class="card-choose" data-act="record-store" data-index="${index}">✓ 오늘 간 식당으로 기록</button>
+      </div>
     </article>`;
 }
 
@@ -569,7 +618,7 @@ function renderStoreResult() {
   const head = `
     <div class="result-head">
       <h2 class="result-title">${state.mode === 'one' ? '오늘의 점심 식당' : '주변 식당 후보 ' + state.storePicks.length + '곳'}</h2>
-      <span class="result-note">${esc(state.location.label)} · 도보 ${state.walk}분 · 업종 기준 추정</span>
+      <span class="result-note">${esc(state.location.label)} · 도보 ${state.walk}분 · 업종 기준 추정${state.sikdaeOnly ? ' · 🎫 식권대장만' : ''}</span>
     </div>`;
   const vetoCount = state.vetoedStores.size;
   const actions = `
@@ -638,16 +687,51 @@ function recordStorePicks(stores) {
   lsSet(LS.recentStores, state.recentStores);
 }
 function renderEmptyStorePool(kind) {
-  const isVeto = kind === 'veto';
-  const isNone = kind === 'none';
+  const conf = {
+    veto: {
+      emoji: '🙅',
+      title: '뺀 식당이 너무 많아요',
+      desc: '이번에 제외한 식당을 되돌리면 다시 뽑을 수 있어요.',
+      act: 'reset-store-veto',
+      label: '제외 초기화',
+    },
+    none: {
+      emoji: '🏪',
+      title: '반경 안에서 음식점을 찾지 못했어요',
+      desc: '도보 시간을 늘리거나 위치를 바꿔 보세요.',
+      act: 'retry-stores',
+      label: '다시 시도',
+    },
+    sector: {
+      emoji: '🏪',
+      title: '이 업종 식당이 반경 안에 없어요',
+      desc: '업종을 전체로 바꾸거나 도보 시간을 늘려 보세요.',
+      act: 'reset-sector',
+      label: '업종 전체로',
+    },
+    sikdae: {
+      emoji: '🎫',
+      title: '이 업종엔 식권대장 가맹점이 없어요',
+      desc: '업종을 전체로 바꾸거나, 🎫 관리에서 가맹점을 더 등록해 보세요.',
+      act: 'reset-sector',
+      label: '업종 전체로',
+    },
+    sikdaeNone: {
+      emoji: '🎫',
+      title: '아직 등록한 식권대장 가맹점이 없어요',
+      desc: '주변 식당을 원터치로 체크하거나 가맹점 목록을 통째로 붙여넣으면 ‘식권대장만’으로 뽑을 수 있어요.',
+      act: 'open-sikdae',
+      label: '🎫 가맹점 등록하기',
+    },
+  }[kind] || {};
   state.storePicks = [];
   state.mode = 'intro';
   $('#result').innerHTML = `
     <div class="empty-card">
-      <div class="empty-emoji">${isVeto ? '🙅' : '🏪'}</div>
-      <h2>${isVeto ? '뺀 식당이 너무 많아요' : isNone ? '반경 안에서 음식점을 찾지 못했어요' : '이 업종 식당이 반경 안에 없어요'}</h2>
-      <p>${isVeto ? '이번에 제외한 식당을 되돌리면 다시 뽑을 수 있어요.' : isNone ? '도보 시간을 늘리거나 위치를 바꿔 보세요.' : '업종을 전체로 바꾸거나 도보 시간을 늘려 보세요.'}</p>
-      ${isNone ? `<button type="button" class="btn small" data-act="retry-stores">다시 시도</button>` : `<button type="button" class="btn small" data-act="${isVeto ? 'reset-store-veto' : 'reset-sector'}">${isVeto ? '제외 초기화' : '업종 전체로'}</button>`}
+      <div class="empty-emoji">${conf.emoji || '🏪'}</div>
+      <h2>${esc(conf.title || '뽑을 식당이 없어요')}</h2>
+      <p>${esc(conf.desc || '')}</p>
+      <button type="button" class="btn small" data-act="${conf.act || 'retry-stores'}">${esc(conf.label || '다시 시도')}</button>
     </div>`;
   updateStorePoolCount();
 }
@@ -665,8 +749,13 @@ function drawStores(count) {
   }
   state.storePending = 0;
 
+  if (state.sikdaeOnly && !state.sikdae.length) { renderEmptyStorePool('sikdaeNone'); return; }
+
   const base = storePool();
-  if (!base.length) { renderEmptyStorePool(state.foodStores.length ? 'sector' : 'none'); return; }
+  if (!base.length) {
+    renderEmptyStorePool(state.sikdaeOnly ? 'sikdae' : (state.foodStores.length ? 'sector' : 'none'));
+    return;
+  }
 
   let list = base.filter(s => !state.vetoedStores.has(storeKeyOf(s)));
   if (!list.length) { renderEmptyStorePool('veto'); return; }
@@ -692,6 +781,339 @@ function vetoStoresAndRedraw() {
   if (!state.storePicks.length) return;
   state.storePicks.forEach(s => state.vetoedStores.add(storeKeyOf(s)));
   drawStores(state.mode === 'three' ? 3 : 1);
+}
+
+/* ── 식권대장 가맹점 ───────────────────────── */
+function sikNorm(str) {
+  return String(str == null ? '' : str).toLowerCase().replace(/[\s\u00a0]+/g, '');
+}
+/* 공백·대소문자를 무시하고 부분일치로 같은 가게인지 본다. */
+function sikNameMatch(a, b) {
+  const na = sikNorm(a);
+  const nb = sikNorm(b);
+  if (!na || !nb) return false;
+  return na === nb || na.includes(nb) || nb.includes(na);
+}
+function findSikEntry(name) {
+  const key = sikNorm(name);
+  return state.sikdae.find(e => sikNorm(e.name) === key) || null;
+}
+function isSikdaeName(name) {
+  if (!sikNorm(name)) return false;
+  return state.sikdae.some(e => sikNameMatch(e.name, name));
+}
+function storeIsSikdae(store) {
+  return !!store && isSikdaeName(storeDisplayName(store));
+}
+function saveSikdae() { lsSet(LS.sikdae, state.sikdae); }
+function addSikdaeNames(names) {
+  const added = [];
+  let dup = 0;
+  for (const raw of names) {
+    const name = String(raw == null ? '' : raw).replace(/\s+/g, ' ').trim();
+    if (!name) continue;
+    if (findSikEntry(name)) { dup++; continue; }
+    state.sikdae.push({ name, at: Date.now() });
+    added.push(name);
+  }
+  if (added.length) saveSikdae();
+  return { added, dup };
+}
+function removeSikdaeMatching(name) {
+  const before = state.sikdae.length;
+  state.sikdae = state.sikdae.filter(e => !sikNameMatch(e.name, name));
+  if (state.sikdae.length !== before) saveSikdae();
+  return before - state.sikdae.length;
+}
+/* 상권정보 API에 안 잡혀 이름만 등록된 가맹점은 뽑기 후보로 따로 만든다. */
+function sikdaeManualStores() {
+  const nearby = uniqueFoodStores();
+  const out = [];
+  const seen = new Set();
+  for (const entry of state.sikdae) {
+    if (nearby.some(s => sikNameMatch(entry.name, storeDisplayName(s)))) continue;
+    const key = sikNorm(entry.name);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push({
+      id: 'sikdae:' + key, name: entry.name, branch: '',
+      mcls: '', sub: '', addr: '',
+      lat: null, lon: null, dist: null, manual: true,
+    });
+  }
+  return out;
+}
+function sikdaeMatchCount() {
+  return uniqueFoodStores().filter(storeIsSikdae).length;
+}
+function updateSikdaeUI() {
+  const chip = $('#sikdaeToggle');
+  if (!chip) return;
+  chip.setAttribute('aria-pressed', String(state.sikdaeOnly));
+  const badge = $('#sikdaeCount');
+  if (!badge) return;
+  let text = `등록 ${state.sikdae.length}`;
+  let matched = 0;
+  let zero = false;
+  if (state.storesStatus === 'loading') {
+    text = '매칭 …';
+  } else if (state.storesStatus === 'ready') {
+    matched = sikdaeMatchCount();
+    text = `매칭 ${matched}`;
+    zero = matched === 0;
+  }
+  badge.textContent = text;
+  badge.classList.toggle('zero', zero);
+  chip.title = `등록 ${state.sikdae.length}개 · 주변 매칭 ${state.storesStatus === 'ready' ? matched + '곳' : '확인 중'}`;
+}
+function refreshSikdaeUI(options = {}) {
+  updateSikdaeUI();
+  updateStorePoolCount();
+  const dialog = $('#sikdaeDialog');
+  if (dialog && dialog.open) {
+    renderSikdaeSummary();
+    if (!options.keepStoreList) renderSikdaeStoreList();
+    renderSikdaeList();
+  }
+}
+function setSikdaeOnly(on) {
+  state.sikdaeOnly = !!on;
+  state.vetoedStores.clear();
+  saveSettings();
+  updateSikdaeUI();
+  updateStorePoolCount();
+  if (state.source !== 'store') return;
+  state.storePicks = [];
+  state.storePending = 0;
+  state.mode = 'intro';
+  if (state.sikdaeOnly && !state.sikdae.length) {
+    renderEmptyStorePool('sikdaeNone');
+    toast('먼저 식권대장 가맹점을 등록해 주세요');
+    return;
+  }
+  if (state.sikdaeOnly && state.storesStatus !== 'ready') {
+    renderStoreIntro();
+    if (state.storesStatus !== 'error') ensureStores();
+    return;
+  }
+  renderStoreIntro();
+}
+function renderSikdaeSummary() {
+  const total = $('#sikdaeTotal');
+  if (total) total.textContent = state.sikdae.length;
+  const sub = $('#sikdaeMatchSummary');
+  if (!sub) return;
+  if (state.storesStatus === 'ready') {
+    const matched = sikdaeMatchCount();
+    const manual = sikdaeManualStores().length;
+    sub.textContent = `주변 매칭 ${matched}곳` + (manual ? ` · 주변에 없는 등록 ${manual}곳` : '');
+  } else if (state.storesStatus === 'loading') {
+    sub.textContent = '주변 식당 불러오는 중…';
+  } else if (state.storesStatus === 'error') {
+    sub.textContent = '주변 식당 정보를 못 불러왔어요';
+  } else {
+    sub.textContent = '주변 식당 정보 없음';
+  }
+}
+function renderSikdaeStoreList() {
+  const wrap = $('#sikdaeStoreList');
+  if (!wrap) return;
+  if (state.storesStatus === 'loading') {
+    wrap.innerHTML = `<p class="store-status">주변 식당 불러오는 중… ${state.loadedCount ? state.loadedCount.toLocaleString('ko-KR') + '곳 확인' : ''}</p>`;
+    return;
+  }
+  if (state.storesStatus === 'error') {
+    wrap.innerHTML = '<p class="store-status error">주변 식당을 못 불러왔어요. <button type="button" class="text-btn" data-sik-act="retry">다시 시도</button></p>';
+    return;
+  }
+  if (state.storesStatus !== 'ready') {
+    wrap.innerHTML = '<p class="store-status">주변 식당 정보를 기다리는 중이에요.</p>';
+    return;
+  }
+
+  const input = $('#sikdaeSearch');
+  const q = sikNorm(input ? input.value : '');
+  let list = uniqueFoodStores().slice();
+  list.sort((a, b) => {
+    const ra = storeIsSikdae(a) ? 0 : 1;
+    const rb = storeIsSikdae(b) ? 0 : 1;
+    return ra - rb || a.dist - b.dist;
+  });
+  if (q) {
+    list = list.filter(s =>
+      sikNorm(storeDisplayName(s)).includes(q) || sikNorm([s.mcls, s.sub].join(' ')).includes(q));
+  }
+  if (!list.length) {
+    wrap.innerHTML = `<p class="search-empty">${q ? '검색 결과가 없어요. 다른 이름으로 찾아보세요.' : '반경 안에 주변 식당이 없어요.'}</p>`;
+    return;
+  }
+  const LIMIT = 120;
+  const rows = list.slice(0, LIMIT).map((s) => {
+    const name = storeDisplayName(s);
+    const on = storeIsSikdae(s);
+    const meta = [SECTOR_LABEL[storeSectorOf(s)] || s.mcls, s.sub, `${Math.round(s.dist)}m`]
+      .filter(Boolean).join(' · ');
+    return `<label class="sikdae-row">
+      <span class="sikdae-row-main">
+        <span class="sikdae-row-name">${esc(name)}</span>
+        <span class="sikdae-row-meta">${esc(meta)}</span>
+      </span>
+      <span class="switch">
+        <input type="checkbox" data-sik-name="${esc(name)}" ${on ? 'checked' : ''}>
+        <span class="switch-track" aria-hidden="true"></span>
+      </span>
+    </label>`;
+  }).join('');
+  const more = list.length > LIMIT
+    ? `<p class="search-empty">${list.length.toLocaleString('ko-KR')}곳 중 ${LIMIT}곳만 보여요. 검색으로 좁혀 보세요.</p>`
+    : '';
+  wrap.innerHTML = rows + more;
+}
+function renderSikdaeList() {
+  const ul = $('#sikdaeList');
+  if (!ul) return;
+  const count = $('#sikdaeListCount');
+  if (count) count.textContent = state.sikdae.length;
+  if (!state.sikdae.length) {
+    ul.innerHTML = '<li><span class="mi-meta">아직 등록한 가맹점이 없어요. 주변 식당을 체크하거나 목록을 붙여넣어 보세요.</span></li>';
+    return;
+  }
+  const nearby = state.storesStatus === 'ready' ? uniqueFoodStores() : [];
+  ul.innerHTML = state.sikdae.map((entry) => {
+    let meta = '직접 등록';
+    if (nearby.length) {
+      const hit = nearby.filter(s => sikNameMatch(entry.name, storeDisplayName(s))).length;
+      meta = hit ? `주변 매칭 ${hit}곳` : '주변에 없음 · 직접 후보';
+    }
+    return `<li>
+      <span class="mi-main">${esc(entry.name)} <span class="mi-meta">${esc(meta)}</span></span>
+      <button type="button" class="mi-btn" data-sik-del="${esc(entry.name)}">삭제</button>
+    </li>`;
+  }).join('');
+}
+function renderSikdaeDialog() {
+  renderSikdaeSummary();
+  renderSikdaeStoreList();
+  renderSikdaeList();
+}
+function setSikdaeTab(name) {
+  $$('#sikdaeDialog .tab').forEach((t) => {
+    const on = t.dataset.tab === name;
+    t.setAttribute('aria-selected', String(on));
+    t.tabIndex = on ? 0 : -1;
+  });
+  $$('#sikdaeDialog .tab-pane').forEach((p) => { p.hidden = p.dataset.pane !== name; });
+  if (name === 'onetouch') renderSikdaeStoreList();
+  if (name === 'list') renderSikdaeList();
+}
+function openSikdaeDialog(tab) {
+  setSikdaeTab(tab || 'onetouch');
+  renderSikdaeSummary();
+  renderSikdaeStoreList();
+  renderSikdaeList();
+  openDialog($('#sikdaeDialog'));
+  if (state.storesStatus !== 'ready' && state.storesStatus !== 'loading') ensureStores();
+}
+function applySikdaePaste() {
+  const ta = $('#sikdaePaste');
+  const raw = ta ? ta.value : '';
+  const names = raw.split(/[\n,]+/).map(s => s.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  if (!names.length) {
+    statusEl('#sikdaePasteStatus', '붙여넣은 이름이 없어요. 줄바꿈이나 쉼표로 구분해 주세요.', 'err');
+    return;
+  }
+  const { added, dup } = addSikdaeNames(names);
+  let unmatched = 0;
+  if (state.storesStatus === 'ready') {
+    const nearby = uniqueFoodStores();
+    unmatched = added.filter(n => !nearby.some(s => sikNameMatch(n, storeDisplayName(s)))).length;
+  }
+  const parts = [added.length ? `${added.length}개 추가` : '새로 추가된 이름이 없어요'];
+  if (dup) parts.push(`중복 ${dup}개 건너뜀`);
+  if (unmatched) parts.push(`주변에 없는 ${unmatched}개는 직접 후보로 뽑혀요`);
+  statusEl('#sikdaePasteStatus', parts.join(' · '), added.length ? 'ok' : 'err');
+  if (ta) ta.value = '';
+  refreshSikdaeUI();
+  toast(added.length ? `식권대장 가맹점 ${added.length}개를 추가했어요` : '이미 등록된 이름이에요');
+}
+let sikClearTimer = null;
+function bindSikdaeEvents() {
+  $('#sikdaeToggle').addEventListener('click', () => setSikdaeOnly(!state.sikdaeOnly));
+  $('#sikdaeManageBtn').addEventListener('click', () => openSikdaeDialog('onetouch'));
+
+  const dialog = $('#sikdaeDialog');
+  dialog.addEventListener('click', (e) => {
+    const tab = e.target.closest('.tab');
+    if (tab) { setSikdaeTab(tab.dataset.tab); return; }
+    const del = e.target.closest('[data-sik-del]');
+    if (del) {
+      const name = del.dataset.sikDel;
+      removeSikdaeMatching(name);
+      refreshSikdaeUI();
+      if (state.source === 'store' && state.storePicks.length) renderStoreResult();
+      toast(`‘${name}’ 등록을 지웠어요`);
+      return;
+    }
+    const act = e.target.closest('[data-sik-act]');
+    if (act && act.dataset.sikAct === 'retry') {
+      state.storeKey = '';
+      state.storesStatus = 'idle';
+      state.storePartial = false;
+      ensureStores();
+      renderSikdaeDialog();
+    }
+  });
+
+  $('#sikdaeStoreList').addEventListener('change', (e) => {
+    const input = e.target.closest('input[data-sik-name]');
+    if (!input) return;
+    const name = input.dataset.sikName;
+    if (input.checked) {
+      addSikdaeNames([name]);
+      toast(`‘${name}’ 가맹점으로 등록했어요`);
+    } else {
+      const removed = removeSikdaeMatching(name);
+      if (removed) toast(`‘${name}’ 등록을 해제했어요`);
+    }
+    refreshSikdaeUI({ keepStoreList: true });
+  });
+  $('#sikdaeSearch').addEventListener('input', renderSikdaeStoreList);
+  $('#sikdaePasteApply').addEventListener('click', applySikdaePaste);
+  $('#sikdaePaste').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); applySikdaePaste(); }
+  });
+  $('#sikdaeCopy').addEventListener('click', async () => {
+    if (!state.sikdae.length) { toast('복사할 가맹점이 없어요'); return; }
+    const ok = await copyText(state.sikdae.map(en => en.name).join('\n'));
+    toast(ok ? '가맹점 목록을 복사했어요' : '복사가 안 됐어요. 화면에서 직접 확인해 주세요');
+  });
+  $('#sikdaeClear').addEventListener('click', () => {
+    const btn = $('#sikdaeClear');
+    if (btn.dataset.armed === '1') {
+      clearTimeout(sikClearTimer);
+      btn.dataset.armed = '';
+      btn.textContent = '전체 초기화';
+      state.sikdae = [];
+      state.sikdaeOnly = false;
+      saveSikdae();
+      saveSettings();
+      refreshSikdaeUI();
+      if (state.source === 'store') {
+        state.storePicks = [];
+        state.storePending = 0;
+        renderStoreIntro();
+      }
+      toast('식권대장 목록을 모두 지웠어요');
+      return;
+    }
+    btn.dataset.armed = '1';
+    btn.textContent = '한 번 더 누르면 초기화';
+    clearTimeout(sikClearTimer);
+    sikClearTimer = setTimeout(() => {
+      btn.dataset.armed = '';
+      btn.textContent = '전체 초기화';
+    }, 3200);
+  });
 }
 
 /* ── 주변 식당 API ─────────────────────────── */
@@ -730,10 +1152,12 @@ function storeDisplayName(store) {
   return store.name + ' ' + store.branch;
 }
 function kakaoUrl(store) {
-  return 'https://map.kakao.com/?q=' + encodeURIComponent(storeDisplayName(store) + ' ' + store.addr);
+  const q = storeDisplayName(store) + (store.addr ? ' ' + store.addr : '');
+  return 'https://map.kakao.com/?q=' + encodeURIComponent(q);
 }
 function naverUrl(store) {
-  return 'https://map.naver.com/v5/search/' + encodeURIComponent(storeDisplayName(store) + ' ' + store.addr);
+  const q = storeDisplayName(store) + (store.addr ? ' ' + store.addr : '');
+  return 'https://map.naver.com/v5/search/' + encodeURIComponent(q);
 }
 
 async function fetchPage(page, lat, lon, radius) {
@@ -854,6 +1278,10 @@ function applyStores(list, partial) {
   state.storePartial = !!partial;
   state.loadedCount = list.length;
   placeCache.clear();
+  updateSikdaeUI();
+  if (state.source === 'store') updateStorePoolCount();
+  const sikDialog = $('#sikdaeDialog');
+  if (sikDialog && sikDialog.open) renderSikdaeDialog();
   renderResultIfAny();
   if (state.cafeOpen) renderCafes();
 }
@@ -1016,10 +1444,14 @@ function buildStoreShareText() {
   const lines = [];
   if (picks.length === 1) {
     const s = picks[0];
-    lines.push(`[오늘 점심] 🏪 ${storeDisplayName(s)}`);
+    lines.push(`[오늘 점심] 🏪 ${storeDisplayName(s)}${storeIsSikdae(s) ? ' 🎫' : ''}`);
     lines.push(`📍 ${state.location.label} · 도보 ${state.walk}분`);
-    lines.push(`🏃 ${[s.mcls, s.sub].filter(Boolean).join(' · ')} · ${Math.round(s.dist)}m(도보 ${walkMin(s.dist)}분)`);
-    lines.push(`🍽️ ${storeHintOf(s)} 추정`);
+    if (s.manual) {
+      lines.push('🎫 식권대장 가맹점 · 직접 등록(주변 상권정보에 없음)');
+    } else {
+      lines.push(`🏃 ${[s.mcls, s.sub].filter(Boolean).join(' · ')} · ${Math.round(s.dist)}m(도보 ${walkMin(s.dist)}분)`);
+      lines.push(`🍽️ ${storeHintOf(s)} 추정`);
+    }
     lines.push(kakaoUrl(s));
     return lines.join('\n');
   }
@@ -1028,7 +1460,8 @@ function buildStoreShareText() {
   lines.push(`📍 ${state.location.label} · 도보 ${state.walk}분`);
   picks.forEach((s, i) => {
     const cat = [s.mcls, s.sub].filter(Boolean).join(' · ');
-    lines.push(`${i + 1}. ${storeDisplayName(s)} — ${cat}, ${Math.round(s.dist)}m(도보 ${walkMin(s.dist)}분)`);
+    const where = s.manual ? '직접 등록 · 거리 미확인' : `${cat}, ${Math.round(s.dist)}m(도보 ${walkMin(s.dist)}분)`;
+    lines.push(`${i + 1}. ${storeDisplayName(s)}${storeIsSikdae(s) ? ' 🎫' : ''} — ${where}`);
     lines.push(`   ${kakaoUrl(s)}`);
   });
   return lines.join('\n');
@@ -1206,6 +1639,7 @@ function saveSettings() {
     walk: state.walk,
     skipRecent: state.skipRecent,
     location: state.location.source === 'default' ? null : state.location,
+    sikdaeOnly: state.sikdaeOnly,
   });
 }
 function renderResultIfAny() {
@@ -1332,6 +1766,8 @@ function bindEvents() {
     updateStorePoolCount();
   });
 
+  bindSikdaeEvents();
+
   // 최근 메뉴 빼기
   $('#skipRecent').addEventListener('change', (e) => {
     state.skipRecent = e.target.checked;
@@ -1366,6 +1802,31 @@ function bindEvents() {
       renderStoreIntro();
       return;
     }
+    if (act === 'toggle-sikdae') {
+      const idx = Number(btn.dataset.index || 0);
+      const store = state.storePicks[idx];
+      if (!store) return;
+      const name = storeDisplayName(store);
+      const on = !storeIsSikdae(store);
+      if (on) {
+        addSikdaeNames([name]);
+        toast(`‘${name}’ 식권대장 가맹점으로 등록했어요`);
+      } else {
+        const removed = removeSikdaeMatching(name);
+        toast(removed ? `‘${name}’ 등록을 해제했어요` : '해제할 등록이 없어요');
+      }
+      refreshSikdaeUI();
+      if (!on && store.manual) {
+        state.storePicks = state.storePicks.filter(s => s !== store);
+        if (state.storePicks.length) renderStoreResult();
+        else if (state.sikdaeOnly) renderEmptyStorePool('sikdaeNone');
+        else renderStoreIntro();
+      } else {
+        renderStoreResult();
+      }
+      return;
+    }
+    if (act === 'open-sikdae') { openSikdaeDialog('onetouch'); return; }
     if (act === 'record-store') {
       const idx = Number(btn.dataset.index || 0);
       const store = state.storePicks[idx];
@@ -1534,6 +1995,10 @@ function boot() {
   state.hiddenMenus = (lsGet(LS.hidden, []) || []).filter(n => typeof n === 'string');
   state.recent = (lsGet(LS.recent, []) || []).filter(r => r && r.name && r.at);
   state.recentStores = (lsGet(LS.recentStores, []) || []).filter(r => r && r.id && r.at);
+  state.sikdae = (lsGet(LS.sikdae, []) || [])
+    .filter(e => e && typeof e.name === 'string' && e.name.trim())
+    .map(e => ({ name: e.name.replace(/\s+/g, ' ').trim(), at: Number(e.at) || Date.now() }));
+  state.sikdaeOnly = !!settings.sikdaeOnly;
 
   $('#skipRecent').checked = state.skipRecent;
   renderChips();
