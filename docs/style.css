@@ -331,7 +331,7 @@ a{color:inherit}
 }
 .tab-pane{display:flex;flex-direction:column;gap:11px}
 .tab-pane[hidden]{display:none}
-.sikdae-list-wrap{display:flex;flex-direction:column;gap:5px;max-height:min(38vh,320px);overflow:auto;padding-right:3px}
+.sikdae-list-wrap{display:flex;flex-direction:column;gap:5px;max-height:min(34vh,300px);overflow:auto;padding-right:3px}
 .sikdae-row{
   display:flex;align-items:center;gap:10px;justify-content:space-between;
   background:#fbf9f4;border:1px solid var(--line);border-radius:11px;padding:8px 11px;
