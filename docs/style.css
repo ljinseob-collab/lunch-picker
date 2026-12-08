@@ -468,6 +468,18 @@ a{color:inherit}
 
 .site-foot{max-width:960px;margin:0 auto;padding:0 20px 34px;color:var(--sub);font-size:11.5px;text-align:center}
 .site-foot a{color:var(--sub)}
+.site-foot .foot-faq{text-align:left;border:1px solid var(--line);background:var(--card);border-radius:14px;padding:0;margin:10px 0 0;overflow:hidden}
+.site-foot .foot-faq summary{cursor:pointer;list-style:none;padding:11px 14px;font-size:12.5px;font-weight:700;color:var(--ink)}
+.site-foot .foot-faq summary::-webkit-details-marker{display:none}
+.site-foot .foot-faq summary::after{content:"＋";float:right;color:var(--sub);font-weight:600}
+.site-foot .foot-faq[open] summary::after{content:"－"}
+.site-foot .foot-faq-body{padding:0 14px 12px;font-size:12px;line-height:1.65;color:var(--ink-soft)}
+.site-foot .foot-faq-body p{margin:0 0 7px}
+.site-foot .foot-faq-body p:last-child{margin-bottom:0}
+.site-foot .foot-faq-body b{color:var(--ink)}
+.site-foot .foot-faq-body a{color:var(--accent-deep);font-weight:700;text-decoration:none}
+.site-foot .foot-nav{display:flex;flex-wrap:wrap;justify-content:center;gap:5px 14px;margin-top:12px;font-size:12px}
+.site-foot .foot-nav a{color:var(--accent-deep);font-weight:700;text-decoration:none}
 
 /* ── 모달 ───────────────────────────── */
 dialog.modal{
