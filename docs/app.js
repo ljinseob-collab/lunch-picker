@@ -1275,7 +1275,7 @@ function drawMiniMapPoints(points) {
     const popupHtml = `<div class="mm-pop-name">${p.emoji} ${esc(p.name)}</div>
       <div class="mm-pop-sub">${esc(p.cat)}<br>${fmtDist(p.dist)} · 도보 ${walkMin(p.dist)}분${p.note ? '<br>' + esc(p.note) : ''}</div>`;
     const popup = new maplibregl.Popup({
-      offset: 65, closeButton: false, closeOnClick: false, maxWidth: '230px',
+      offset: 32, closeButton: false, closeOnClick: false, maxWidth: '230px',
     }).setHTML(popupHtml);
     const marker = new maplibregl.Marker({ element: el, anchor: 'bottom' })
       .setLngLat([p.lon, p.lat]).setPopup(popup).addTo(map);
@@ -1322,7 +1322,7 @@ function layoutMiniMapPins() {
     m.el.classList.toggle('below', off > 0);
     m.el.classList.toggle('far', Math.abs(off) >= 70);
     m.el.style.setProperty('--lead', Math.max(12, Math.abs(off) - H + 11) + 'px');
-    m.popup.setOffset(off < 0 ? Math.abs(off) + 24 : -(Math.abs(off) + 24));
+    m.popup.setOffset(32);
   });
 }
 
