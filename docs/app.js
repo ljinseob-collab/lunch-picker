@@ -488,6 +488,7 @@ function resetMetaFilter() {
 
 /* ── 화면: 결과 ─────────────────────────────── */
 function renderIntro() {
+  cancelGacha();
   state.mode = 'intro';
   state.picks = [];
   state.storePicks = [];
@@ -503,6 +504,7 @@ function renderIntro() {
         <li><b>3</b>지도로 바로 가기</li>
       </ol>
     </div>`;
+  refreshMiniMap();
 }
 
 function menuCardHtml(menu, index) {
@@ -565,7 +567,7 @@ function placesBlockHtml(menu) {
 function placeRowHtml(store) {
   const name = storeDisplayName(store);
   return `
-    <li class="place">
+    <li class="place" data-place-key="${esc(storeKeyOf(store))}">
       <div class="place-main">
         <div class="place-top">
           <span class="place-name">${esc(name)}</span>
@@ -584,6 +586,7 @@ function placeRowHtml(store) {
 }
 
 function renderResult() {
+  if (gachaActive) return;
   if (state.source === 'store') { renderStoreResult(); return; }
   if (!state.picks.length) { renderIntro(); return; }
   const cards = state.picks.map((m, i) => menuCardHtml(m, i)).join('');
@@ -607,9 +610,11 @@ function renderResult() {
     $('#result').innerHTML = `${head}<div class="cards three">${cards}</div>${actions}`;
   }
   updatePoolCount();
+  refreshMiniMap();
 }
 
 function renderEmptyPool(reason) {
+  cancelGacha();
   const isVeto = reason === 'veto';
   state.picks = [];
   state.mode = 'intro';
@@ -621,6 +626,7 @@ function renderEmptyPool(reason) {
       <p>${isVeto ? '이번에 제외한 메뉴를 되돌리면 다시 뽑을 수 있어요.' : '상황이나 예산을 조금 넓혀 보세요.'}</p>
       <button type="button" class="btn small" data-act="${isVeto ? 'reset-veto' : 'reset-filters'}">${isVeto ? '제외 초기화' : '조건 초기화'}</button>
     </div>`;
+  refreshMiniMap();
 }
 
 /* ── 화면: 주변 식당 결과 ───────────────────── */
@@ -777,6 +783,7 @@ function storeTimeStats() {
   };
 }
 function renderStoreIntro() {
+  cancelGacha();
   state.storeLastEmpty = '';
   const status = state.storesStatus;
   if (status === 'loading') {
@@ -809,6 +816,7 @@ function renderStoreIntro() {
         <li><b>3</b>지도로 바로 가기</li>
       </ol>
     </div>`;
+  refreshMiniMap();
 }
 
 function storeBadgesHtml(store) {
@@ -915,6 +923,7 @@ function manualStoreCardHtml(store, index) {
 }
 
 function renderStoreResult() {
+  if (gachaActive) return;
   state.storeLastEmpty = '';
   if (!state.storePicks.length) { renderStoreIntro(); return; }
   const cards = state.storePicks.map((s, i) => storeCardHtml(s, i)).join('');
@@ -949,6 +958,426 @@ function renderStoreResult() {
     $('#result').innerHTML = `${head}<div class="cards three">${cards}</div>${actions}`;
   }
   updateStorePoolCount();
+  refreshMiniMap();
+}
+
+/* ══════════════════════════════════════════════
+   ✨ 뽑기 가챠 연출
+   ══════════════════════════════════════════════ */
+function reduceMotion() {
+  return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+}
+let gachaToken = 0;
+let gachaTimers = [];
+let gachaActive = false;
+
+function clearGachaTimers() {
+  gachaTimers.forEach(t => clearTimeout(t));
+  gachaTimers = [];
+}
+/* 연타·필터 변경 시 진행 중인 연출을 깔끔히 정리한다. */
+function cancelGacha() {
+  gachaToken += 1;
+  clearGachaTimers();
+  gachaActive = false;
+}
+function afterGachaTimer(token, ms, fn) {
+  gachaTimers.push(setTimeout(() => {
+    if (token !== gachaToken) return;
+    fn();
+  }, ms));
+}
+function gachaBallsHtml() {
+  const colors = ['#ff6b35', '#60a5fa', '#fbbf24', '#34d399', '#fb7185', '#c084fc', '#38bdf8', '#f59e0b', '#a78bfa', '#34d399'];
+  const spots = [
+    [12, 96, -18], [38, 112, 12], [34, 82, -6], [64, 102, 22], [68, 72, -12],
+    [92, 90, 8], [92, 60, -22], [118, 82, 16], [116, 110, -8], [54, 48, 10],
+  ];
+  return spots.map(([x, y, r], i) =>
+    `<span class="gz-ball" style="--x:${x}px;--y:${y}px;--c:${colors[i % colors.length]};--r:${r}deg"></span>`).join('');
+}
+function gachaStageHtml(count) {
+  const three = count >= 3;
+  const sparks = [[-58, -46], [56, -50], [-66, 8], [64, 4], [-32, 56], [36, 60]]
+    .map(([dx, dy]) => `<span class="gz-spark" style="--dx:${dx}px;--dy:${dy}px"></span>`).join('');
+  return `
+    <div class="gacha-stage" id="gachaStage" aria-hidden="true">
+      <div class="gz-machine">
+        <div class="gz-dome">${gachaBallsHtml()}</div>
+        <div class="gz-collar"></div>
+        <div class="gz-base">
+          <span class="gz-slot">뽑 기</span>
+          <span class="gz-knob"></span>
+          <span class="gz-coin"></span>
+          <span class="gz-tray"></span>
+        </div>
+        <div class="gz-legs"><i></i><i></i></div>
+      </div>
+      <div class="gz-drop">
+        <div class="gz-burst"></div>
+        <div class="gz-capsule"><span class="gz-half top"></span><span class="gz-half bottom"></span></div>
+        ${sparks}
+      </div>
+      <p class="gz-caption" id="gachaCaption">${three ? '캡슐 3개를 뽑는 중' : '캡슐을 뽑는 중'}<b>…</b></p>
+    </div>`;
+}
+function revealFx() {
+  const result = $('#result');
+  if (!result) return;
+  result.classList.add('reveal-in');
+  const glow = document.createElement('div');
+  glow.className = 'reveal-glow';
+  glow.setAttribute('aria-hidden', 'true');
+  result.prepend(glow);
+  setTimeout(() => { glow.remove(); }, 1300);
+  setTimeout(() => result.classList.remove('reveal-in'), 1000);
+}
+/* 뽑기 결과를 캡슐 연출 뒤에 보여준다. 연타·모션 최소화 환경을 모두 고려. */
+function revealWithGacha(count, renderFn) {
+  cancelGacha();
+  const token = gachaToken;
+  if (reduceMotion()) {
+    gachaActive = false;
+    renderFn();
+    return;
+  }
+  gachaActive = true;
+  const result = $('#result');
+  if (!result) { gachaActive = false; renderFn(); return; }
+  const mapCard = $('#miniMapCard');
+  if (mapCard) mapCard.hidden = true;   // 연출 중에는 이전 지도를 감춘다
+  result.innerHTML = gachaStageHtml(count);
+  const stage = $('#gachaStage');
+  const cap = $('#gachaCaption');
+  const setStage = (cls) => {
+    if (!stage) return;
+    stage.classList.remove('st-shake', 'st-drop', 'st-burst');
+    if (cls) stage.classList.add(cls);
+  };
+  afterGachaTimer(token, 30, () => {
+    setStage('st-shake');
+    if (cap) cap.innerHTML = `${count >= 3 ? '캡슐 3개를' : '캡슐을'} 흔드는 중<b>…</b>`;
+  });
+  afterGachaTimer(token, 400, () => {
+    setStage('st-drop');
+    if (cap) cap.innerHTML = '캡슐이 나왔어요<b>!</b>';
+  });
+  afterGachaTimer(token, 800, () => {
+    setStage('st-burst');
+    if (cap) cap.innerHTML = '짠<b>!</b>';
+  });
+  afterGachaTimer(token, 1080, () => {
+    if (token !== gachaToken) return;
+    gachaActive = false;
+    renderFn();
+    revealFx();
+  });
+}
+
+/* ══════════════════════════════════════════════
+   🗺️ 미니 지도 — OpenFreeMap Positron + MapLibre GL (키·가입 없음)
+   ══════════════════════════════════════════════ */
+const MAPLIBRE_URL = 'https://unpkg.com/maplibre-gl@4.7.1/dist/';
+const miniMap = {
+  map: null,
+  ready: false,
+  loading: null,
+  failed: false,
+  markers: [],
+  me: null,
+  lib: null,
+};
+
+function loadMapLib() {
+  if (window.maplibregl) return Promise.resolve();
+  if (miniMap.lib) return miniMap.lib;
+  miniMap.lib = new Promise((resolve, reject) => {
+    if (!document.querySelector('link[data-maplibre]')) {
+      const link = document.createElement('link');
+      link.rel = 'stylesheet';
+      link.href = MAPLIBRE_URL + 'maplibre-gl.css';
+      link.dataset.maplibre = '1';
+      document.head.appendChild(link);
+    }
+    const script = document.createElement('script');
+    script.src = MAPLIBRE_URL + 'maplibre-gl.js';
+    script.async = true;
+    script.onload = () => (window.maplibregl ? resolve() : reject(new Error('maplibregl unavailable')));
+    script.onerror = () => reject(new Error('maplibregl load failed'));
+    document.head.appendChild(script);
+  }).catch((err) => {
+    miniMap.failed = true;
+    console.warn('미니 지도를 불러오지 못했어요:', err && err.message ? err.message : err);
+    throw err;
+  });
+  return miniMap.lib;
+}
+
+/* 반경 원 GeoJSON */
+function circleGeo(center, radius, steps = 72) {
+  const [lng, lat] = center;
+  const R = 6378137, d = radius / R, lat0 = lat * Math.PI / 180;
+  const pts = [];
+  for (let i = 0; i <= steps; i += 1) {
+    const b = -Math.PI + 2 * Math.PI * i / steps;
+    const la = Math.asin(Math.sin(lat0) * Math.cos(d) + Math.cos(lat0) * Math.sin(d) * Math.cos(b));
+    const lo = lng * Math.PI / 180 + Math.atan2(Math.sin(b) * Math.sin(d) * Math.cos(lat0),
+      Math.cos(d) - Math.sin(lat0) * Math.sin(la));
+    pts.push([lo * 180 / Math.PI, la * 180 / Math.PI]);
+  }
+  return { type: 'Feature', geometry: { type: 'Polygon', coordinates: [pts] } };
+}
+
+function mapPointOfStore(store, index, opts = {}) {
+  const sector = storeSectorOf(store);
+  return {
+    key: storeKeyOf(store),
+    name: storeDisplayName(store),
+    short: store.name || storeDisplayName(store),
+    lat: store.lat,
+    lon: store.lon,
+    dist: store.dist,
+    cat: [store.mcls, store.sub].filter(Boolean).join(' · ') || '음식점',
+    emoji: SECTOR_EMOJI[sector] || '🏪',
+    rank: index + 1,
+    win: index === 0,
+    note: opts.menu ? `‘${opts.menu}’ 추천` : '',
+  };
+}
+
+/* 지도에 올릴 좌표: 주변 식당 기준은 뽑힌 식당, 메뉴 기준은 그 메뉴의 주변 식당. */
+function mapPointsForResult() {
+  if (state.source === 'store') {
+    if (!state.storePicks.length) return [];
+    return state.storePicks
+      .filter(s => s && isFinite(s.lat) && isFinite(s.lon))
+      .map((s, i) => mapPointOfStore(s, i));
+  }
+  if (!state.picks.length || state.storesStatus !== 'ready') return [];
+  const limit = state.picks.length === 1 ? 3 : 1;
+  const out = [];
+  const seen = new Set();
+  state.picks.forEach((menu) => {
+    const { items } = placesForMenu(menu, limit);
+    items.forEach((s) => {
+      if (!isFinite(s.lat) || !isFinite(s.lon)) return;
+      const key = storeKeyOf(s);
+      if (seen.has(key)) return;
+      seen.add(key);
+      out.push(mapPointOfStore(s, out.length, { menu: state.picks.length > 1 ? menu.name : '' }));
+    });
+  });
+  return out.slice(0, 3);
+}
+
+function updateMiniMapChips(points) {
+  const chip = $('#mmChip');
+  if (chip) chip.textContent = `📍 ${state.location.label} · 도보 ${state.walk}분 · ${points.length}곳`;
+  const legend = $('#mmLegend');
+  if (legend) legend.textContent = `도보 ${state.walk}분 · ${state.radius}m`;
+}
+
+function ensureMiniMap() {
+  if (miniMap.map && miniMap.ready) return Promise.resolve();
+  if (miniMap.failed) return Promise.reject(new Error('mini map unavailable'));
+  return loadMapLib().then(() => new Promise((resolve, reject) => {
+    const map = miniMap.map;
+    if (map) {
+      if (miniMap.ready) { resolve(); return; }
+      map.once('load', () => resolve());
+      return;
+    }
+    try {
+      miniMap.map = new maplibregl.Map({
+        container: 'miniMap',
+        style: 'https://tiles.openfreemap.org/styles/positron',
+        center: [state.location.lon, state.location.lat],
+        zoom: 15,
+        attributionControl: false,
+        dragRotate: false,
+        pitchWithRotate: false,
+        touchZoomRotate: false,
+      });
+    } catch (err) {
+      miniMap.failed = true;
+      reject(err);
+      return;
+    }
+    const map2 = miniMap.map;
+    map2.scrollZoom.disable();
+    map2.on('load', () => {
+      miniMap.ready = true;
+      map2.addSource('mm-radius', { type: 'geojson', data: circleGeo([state.location.lon, state.location.lat], state.radius) });
+      map2.addLayer({
+        id: 'mm-radius-fill', type: 'fill', source: 'mm-radius',
+        paint: { 'fill-color': '#7cb6ff', 'fill-opacity': 0.06 },
+      });
+      map2.addLayer({
+        id: 'mm-radius-line', type: 'line', source: 'mm-radius',
+        paint: { 'line-color': '#7cb6ff', 'line-width': 1.6, 'line-opacity': 0.9, 'line-dasharray': [2, 2] },
+      });
+      resolve();
+    });
+    map2.on('moveend', () => layoutMiniMapPins());
+  }));
+}
+
+function fitMiniMap(center, points) {
+  const map = miniMap.map;
+  if (!map) return;
+  /* 내 위치·도보 반경 원·뽑힌 식당이 모두 들어오도록 맞춘다. */
+  let west = center[0], east = center[0], south = center[1], north = center[1];
+  circleGeo(center, state.radius).geometry.coordinates[0].forEach(([lo, la]) => {
+    west = Math.min(west, lo); east = Math.max(east, lo);
+    south = Math.min(south, la); north = Math.max(north, la);
+  });
+  points.forEach((p) => {
+    west = Math.min(west, p.lon); east = Math.max(east, p.lon);
+    south = Math.min(south, p.lat); north = Math.max(north, p.lat);
+  });
+  const bounds = new maplibregl.LngLatBounds([west, south], [east, north]);
+  const run = () => {
+    map.fitBounds(bounds, {
+      padding: { top: 56, bottom: 40, left: 30, right: 30 },
+      maxZoom: 16.2,
+      duration: reduceMotion() ? 0 : 520,
+      essential: true,
+    });
+  };
+  if (miniMap.ready) run();
+  else map.once('load', run);
+}
+
+function drawMiniMapPoints(points) {
+  const map = miniMap.map;
+  if (!map || !miniMap.ready) return;
+  miniMap.markers.forEach(m => m.marker.remove());
+  miniMap.markers = [];
+  if (miniMap.me) { miniMap.me.remove(); miniMap.me = null; }
+
+  const center = [state.location.lon, state.location.lat];
+  const ring = map.getSource('mm-radius');
+  if (ring) ring.setData(circleGeo(center, state.radius));
+
+  const meEl = document.createElement('div');
+  meEl.className = 'mm-me';
+  meEl.style.zIndex = '2';
+  meEl.innerHTML = '<span class="mm-pulse"></span><span class="mm-dot"></span>';
+  miniMap.me = new maplibregl.Marker({ element: meEl, anchor: 'center' }).setLngLat(center).addTo(map);
+
+  points.forEach((p, i) => {
+    const el = document.createElement('div');
+    el.className = 'mm-pin-el';
+    el.style.zIndex = String(5 - i);
+    el.innerHTML = `<button type="button" class="mm-pin${p.win ? ' win' : ''}" aria-label="${esc(p.name)} 지도에서 보기">
+        <span class="mm-pe">${p.emoji}</span><span class="mm-pname">${esc(p.short || p.name)}</span><span class="mm-rank">${p.rank}</span>
+      </button>`;
+    const popupHtml = `<div class="mm-pop-name">${p.emoji} ${esc(p.name)}</div>
+      <div class="mm-pop-sub">${esc(p.cat)}<br>${fmtDist(p.dist)} · 도보 ${walkMin(p.dist)}분${p.note ? '<br>' + esc(p.note) : ''}</div>`;
+    const popup = new maplibregl.Popup({
+      offset: 65, closeButton: false, closeOnClick: false, maxWidth: '230px',
+    }).setHTML(popupHtml);
+    const marker = new maplibregl.Marker({ element: el, anchor: 'bottom' })
+      .setLngLat([p.lon, p.lat]).setPopup(popup).addTo(map);
+    miniMap.markers.push({ key: p.key, lat: p.lat, lon: p.lon, marker, el, popup });
+  });
+
+  fitMiniMap(center, points);
+  layoutMiniMapPins();
+}
+
+/* 핀 라벨이 서로 겹치지 않도록 화면 좌표 기준으로 위·아래에 배치한다. */
+function layoutMiniMapPins() {
+  const map = miniMap.map;
+  if (!map || !miniMap.ready || !miniMap.markers.length) return;
+  const chh = map.getContainer().clientHeight;
+  const me = map.project([state.location.lon, state.location.lat]);
+  const placed = [{ x0: me.x - 10, x1: me.x + 10, y0: me.y - 10, y1: me.y + 10 }];
+  const H = 30;
+  const cands = [-41, 11, -78, 48, -115, 82, -152, 119];
+  const overlapArea = (a, b) => {
+    const w = Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0) + 2;
+    const h = Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0) + 2;
+    return Math.max(0, w) * Math.max(0, h);
+  };
+  miniMap.markers.forEach((m) => {
+    const label = m.el.querySelector('.mm-pin');
+    if (!label) return;
+    const w = Math.min(170, label.offsetWidth || 120);
+    const pt = map.project([m.lon, m.lat]);
+    let off = cands[0];
+    let bestScore = Infinity;
+    for (const c of cands) {
+      const box = { x0: pt.x - w / 2, x1: pt.x + w / 2, y0: pt.y + c, y1: pt.y + c + H };
+      let score = placed.reduce((sum, r) => sum + overlapArea(box, r), 0);
+      if (box.y0 < 46) score += (46 - box.y0) * w;
+      if (box.y1 > chh - 36) score += (box.y1 - (chh - 36)) * w;
+      if (score < bestScore) { bestScore = score; off = c; }
+      if (score === 0) break;
+    }
+    const box = { x0: pt.x - w / 2, x1: pt.x + w / 2, y0: pt.y + off, y1: pt.y + off + H };
+    placed.push(box);
+    label.style.bottom = 'auto';
+    label.style.top = off + 'px';
+    m.el.classList.toggle('below', off > 0);
+    m.el.classList.toggle('far', Math.abs(off) >= 70);
+    m.el.style.setProperty('--lead', Math.max(12, Math.abs(off) - H + 11) + 'px');
+    m.popup.setOffset(off < 0 ? Math.abs(off) + 24 : -(Math.abs(off) + 24));
+  });
+}
+
+/* 결과가 바뀔 때마다 미니 지도를 갱신한다. 좌표가 없으면 숨긴다. */
+function refreshMiniMap() {
+  if (gachaActive) return;
+  const card = $('#miniMapCard');
+  if (!card) return;
+  const points = mapPointsForResult();
+  if (!points.length) {
+    card.hidden = true;
+    return;
+  }
+  card.hidden = false;
+  updateMiniMapChips(points);
+  ensureMiniMap()
+    .then(() => {
+      if (miniMap.map) miniMap.map.resize();
+      drawMiniMapPoints(points);
+    })
+    .catch((err) => {
+      console.warn('미니 지도를 그리지 못했어요:', err && err.message ? err.message : err);
+      card.hidden = true;
+    });
+}
+
+function focusStoreOnMap(key) {
+  const map = miniMap.map;
+  if (!map || !miniMap.ready) return;
+  const hit = miniMap.markers.find(m => m.key === key);
+  if (!hit) return;
+  const targetZoom = Math.max(map.getZoom(), 16);
+  if (reduceMotion()) map.jumpTo({ center: [hit.lon, hit.lat], zoom: targetZoom });
+  else map.easeTo({ center: [hit.lon, hit.lat], zoom: targetZoom, duration: 450 });
+  hit.marker.togglePopup();
+  const card = $('#miniMapCard');
+  if (card && !card.hidden) {
+    const rect = card.getBoundingClientRect();
+    if (rect.top < 0 || rect.bottom > window.innerHeight) {
+      card.scrollIntoView({ behavior: reduceMotion() ? 'auto' : 'smooth', block: 'nearest' });
+    }
+  }
+}
+
+function toggleMiniMapSize() {
+  const card = $('#miniMapCard');
+  if (!card) return;
+  card.classList.toggle('expanded');
+  const on = card.classList.contains('expanded');
+  const btn = $('#mmExpand');
+  if (btn) {
+    btn.textContent = on ? '접기 ↘' : '크게 보기 ↗';
+    btn.setAttribute('aria-pressed', String(on));
+  }
+  setTimeout(() => { if (miniMap.map) miniMap.map.resize(); }, 300);
 }
 
 /* ── 뽑기 ─────────────────────────────────── */
@@ -977,7 +1406,7 @@ function draw(count) {
   state.drawNote = note;
   if (count === 1) recordEaten(picked[0]);
 
-  renderResult();
+  revealWithGacha(count, () => { renderResult(); });
   ensureStores();
 }
 
@@ -1069,6 +1498,7 @@ function renderEmptyStorePool(kind) {
       <button type="button" class="btn small" data-act="${conf.act || 'retry-stores'}">${esc(conf.label || '다시 시도')}</button>
     </div>`;
   updateStorePoolCount();
+  refreshMiniMap();
 }
 /* ⭐ 단골 5배 · 300m 이내 1.5배 · 500m 이내 1.2배 · 🎫 식권대장(필터 OFF) 1.3배 */
 function storeDistanceWeight(store) {
@@ -1154,7 +1584,7 @@ function drawStores(count) {
   state.mode = count === 1 ? 'one' : 'three';
   state.drawNote = note;
   recordStorePicks(picked);
-  renderStoreResult();
+  revealWithGacha(count, () => { renderStoreResult(); });
 }
 function vetoStoresAndRedraw() {
   if (!state.storePicks.length) return;
@@ -2432,6 +2862,24 @@ function bindEvents() {
       renderManage();
       return;
     }
+  });
+
+  // 카드·주변 식당 행을 누르면 미니 지도가 그 식당으로 이동한다.
+  $('#result').addEventListener('click', (e) => {
+    if (e.target.closest('button,a,input,label,summary')) return;
+    const card = e.target.closest('.store-card[data-store]');
+    if (card) { focusStoreOnMap(card.dataset.store); return; }
+    const row = e.target.closest('.place[data-place-key]');
+    if (row) focusStoreOnMap(row.dataset.placeKey);
+  });
+
+  // 미니 지도
+  const mapExpand = $('#mmExpand');
+  if (mapExpand) mapExpand.addEventListener('click', toggleMiniMapSize);
+  let mapResizeTimer = null;
+  window.addEventListener('resize', () => {
+    clearTimeout(mapResizeTimer);
+    mapResizeTimer = setTimeout(() => { if (miniMap.map) miniMap.map.resize(); }, 200);
   });
 
   // 카페 패널
