@@ -52,11 +52,18 @@ const TIME_MODES = [
 ];
 const TIME_LABEL = { lunch: '🌞 점심', dinner: '🌙 저녁', all: '전체' };
 /* 상권정보 소분류·상호로 저녁 위주 업종을 판별한다(메뉴판이 없어 업종 기준). */
-const DINNER_SUB_WORDS = ['구이', '곱창', '막창', '양구이', '횟집', '생선회', '장어', '주점', '호프', '생맥주', '요리주점', '포장마차', '이자카야', '바(BAR)', '와인바', '칵테일'];
-const DINNER_NAME_WORDS = ['호프', '포차', '이자카야', '와인바', '칵테일', '주점', '막창', '곱창', '양꼬치', '삼겹살', '갈매기살', '회센터'];
+const DINNER_SUB_WORDS = ['구이', '곱창', '막창', '양구이', '대창', '닭발', '족발', '보쌈', '횟집', '생선회', '장어', '주점', '호프', '생맥주', '요리주점', '포장마차', '이자카야', '바(BAR)', '와인바', '칵테일', '치킨', '피자', '전/부침개', '떡/한과', '아이스크림/빙수'];
+const DINNER_NAME_WORDS = ['호프', '포차', '이자카야', '와인바', '칵테일', '주점', '막창', '곱창', '양꼬치', '삼겹살', '갈매기살', '회센터', '치킨', '피자', '족발', '보쌈', '닭발', '대창', '부침개', '빙수', '아이스크림'];
 /* 점심 친화 업종은 저녁 업종 키워드보다 먼저 점심 포함으로 본다. */
-const LUNCH_SUB_WORDS = ['국밥', '백반', '한정식', '찌개', '분식', '돈가스', '돈까스', '라멘', '초밥', '버거', '김밥', '국수', '냉면', '덮밥', '카레'];
-const LUNCH_MCLS_WORDS = ['중식', '기타 간이', '구내식당', '뷔페', '동남아시아'];
+const LUNCH_SUB_WORDS = ['국밥', '백반', '한정식', '찌개', '분식', '돈가스', '돈까스', '라멘', '초밥', '버거', '김밥', '만두', '국수', '냉면', '덮밥', '카레', '토스트', '샌드위치', '샐러드'];
+const LUNCH_MCLS_WORDS = ['중식', '구내식당', '뷔페', '동남아시아'];
+/* 상호에 이런 말이 있으면 저녁 업종 키워드보다 점심을 우선한다(삼계탕·닭갈비·보쌈정식처럼 명백한 점심 상호). */
+const LUNCH_EXCEPTION_NAME_WORDS = ['삼계탕', '닭갈비', '닭칼국수', '닭국수', '보쌈정식', '해장국', '감자탕', '뼈해장국', '순대국', '국밥', '백반', '정식', '김밥', '분식', '국수', '칼국수', '덮밥', '돈가스', '돈까스', '초밥', '라멘', '우동', '버거', '토스트', '샌드위치', '샐러드'];
+/* 직장인 점심 인기 업종 가중치(점심 모드에서만 곱한다). */
+const LUNCH_POPULAR_TIERS = [
+  { mult: 2.5, subs: ['백반/한정식', '국/탕/찌개류', '구내식당'], names: ['국밥'] },
+  { mult: 2.0, subs: ['김밥/만두/분식', '국수/칼국수', '일식 카레/돈가스/덮밥', '경양식', '중국집', '토스트/샌드위치/샐러드', '버거', '베트남식 전문'], names: [] },
+];
 
 /* 룸·분위기는 공공데이터에 없어 직접 기록한 값만 쓴다. */
 const MOODS = [
@@ -641,11 +648,23 @@ function isDinnerLikelyStore(store) {
   const mcls = store.mcls || '';
   const sub = store.sub || '';
   const name = storeDisplayName(store);
+  if (LUNCH_EXCEPTION_NAME_WORDS.some(w => name.includes(w))) return false;
+  if (DINNER_NAME_WORDS.some(w => name.includes(w))) return true;
   if (LUNCH_MCLS_WORDS.some(w => mcls.includes(w))) return false;
   if (LUNCH_SUB_WORDS.some(w => sub.includes(w))) return false;
   if (DINNER_SUB_WORDS.some(w => sub.includes(w))) return true;
-  if (DINNER_NAME_WORDS.some(w => name.includes(w))) return true;
   return false;
+}
+/* 직장인 점심 인기 업종이면 뽑기 가중치를 높인다(점심 모드 전용, 그 외에는 1배). */
+function lunchPopularWeight(store) {
+  if (state.time !== 'lunch' || !store) return 1;
+  const sub = store.sub || '';
+  const name = storeDisplayName(store);
+  for (const tier of LUNCH_POPULAR_TIERS) {
+    if (tier.subs.some(w => sub.includes(w))) return tier.mult;
+    if (tier.names.some(w => name.includes(w))) return tier.mult;
+  }
+  return 1;
 }
 
 /* ── 내 식당 기록: 단골 · 룸 · 분위기 · 시간대 예외 ── */
@@ -1062,6 +1081,7 @@ function storeWeight(store) {
   let w = storeDistanceWeight(store);
   if (isFavorite(store)) w *= 5;
   if (!state.sikdaeOnly && storeIsSikdae(store)) w *= 1.3;
+  w *= lunchPopularWeight(store);
   return w;
 }
 /* 뽑은 카드가 지금 필터(시간대·룸·분위기)에서 빠지면 결과에서도 걷어낸다. */
